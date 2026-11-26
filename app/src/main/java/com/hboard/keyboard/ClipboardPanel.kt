@@ -70,8 +70,19 @@ private fun buildCard(ctx: Context, t: KbTheme, compact: Boolean): FrameLayout {
         background = roundRect(t.accent, ctx.dp(12f))
         setPadding(ctx.dpi(4), ctx.dpi(4), ctx.dpi(4), ctx.dpi(4))
     }
-    card.addView(check, FrameLayout.LayoutParams(ctx.dpi(24), ctx.dpi(24), Gravity.TOP or Gravity.START).apply { setMargins(ctx.dpi(6), ctx.dpi(6), 0, 0) })
+    card.addView(check, FrameLayout.LayoutParams(ctx.dpi(24), ctx.dpi(24), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ctx.dpi(8), ctx.dpi(8)) })
     return card
+}
+
+private fun relativeTime(t: Long): String {
+    val d = (System.currentTimeMillis() - t) / 1000
+    return when {
+        d < 60 -> "agora"
+        d < 3600 -> "há ${d / 60} min"
+        d < 86400 -> "há ${d / 3600} h"
+        d < 7 * 86400 -> "há ${d / 86400} d"
+        else -> java.text.SimpleDateFormat("dd/MM/yy", java.util.Locale.getDefault()).format(java.util.Date(t))
+    }
 }
 
 private fun bindCard(card: View, item: ClipItem, t: KbTheme, selected: Boolean, selecting: Boolean) {
@@ -86,7 +97,7 @@ private fun bindCard(card: View, item: ClipItem, t: KbTheme, selected: Boolean, 
         text.visibility = View.VISIBLE; img.visibility = View.GONE
         text.text = item.text?.trim()?.take(400)
     }
-    val ago = DateUtils.getRelativeTimeSpanString(item.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
+    val ago = relativeTime(item.time)
     meta.text = if (item.isImage) "Imagem · $ago" else ago
     card.findViewById<View>(5).visibility = if (item.pinned) View.VISIBLE else View.GONE
     card.findViewById<View>(6).visibility = if (selecting && selected) View.VISIBLE else View.GONE

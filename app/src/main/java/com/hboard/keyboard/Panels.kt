@@ -26,7 +26,7 @@ private fun panelButton(ctx: Context, t: KbTheme, text: String?, icon: Int?, act
         if (icon != null) addView(ImageView(ctx).apply {
             setImageDrawable(ContextCompat.getDrawable(ctx, icon)!!.mutate().also { it.setTint(fg) })
         }, LinearLayout.LayoutParams(ctx.dpi(18), ctx.dpi(18)).apply { marginEnd = ctx.dpi(6) })
-        addView(TextView(ctx).apply { this.text = text; setTextColor(fg); textSize = 13.5f; maxLines = 1 })
+        addView(TextView(ctx).apply { this.text = text; setTextColor(fg); textSize = if (text != null && text.length > 9 && icon == null) 12f else 13.5f; maxLines = 1 })
     }
     v.background = roundRect(bgColor, ctx.dp(10f))
     val rep = object : Runnable { override fun run() { onClick(); v.postDelayed(this, 70) } }

@@ -212,6 +212,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         container.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         applyLayoutMode()
+        kv.spaceLabel = spaceLabel()
         c.addView(kv)
 
         val r = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
@@ -385,7 +386,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         panel = p
         c.removeAllViews()
         geminiPanel = null
-        val h = panelHeight() + if (p == Panel.KEYBOARD || p == Panel.EMOJI) 0 else dpi(46)
+        val h = panelHeight() + if (p == Panel.KEYBOARD) 0 else dpi(46)
         when (p) {
             Panel.KEYBOARD -> { setLayout(if (layoutMode == "numpad" || layoutMode == "phone") layoutMode else "alpha"); c.addView(kv) }
             Panel.EMOJI -> c.addView(EmojiPanel(this, t, h, onEmoji = { commitEmoji(it) }, onDelete = { onFunction(Codes.DELETE) },
@@ -410,7 +411,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val showStrip = panel == Panel.KEYBOARD && strip.hasContent
         stripRow?.visibility = if (showStrip) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (showStrip) View.GONE else View.VISIBLE
-        topBar?.visibility = if (panel == Panel.KEYBOARD || panel == Panel.EMOJI) View.VISIBLE else View.GONE
+        topBar?.visibility = if (panel == Panel.KEYBOARD) View.VISIBLE else View.GONE
     }
 
     private fun showToolbarNow() {
