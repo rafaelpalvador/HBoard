@@ -1,0 +1,98 @@
+# HBoard
+
+Teclado Android focado em **precisão para escrever**, com digitação no estilo Gboard, personalização no estilo Samsung, **área de transferência estilo Samsung** e **Gemini** embutido.
+
+## Instalar
+
+1. Baixe o APK: [`apk/HBoard.apk`](apk/HBoard.apk).
+2. Abra o arquivo no celular e permita "instalar apps desconhecidos" se o Android pedir.
+3. Abra o app **HBoard** e siga os 3 passos no topo:
+   1. **Ativar o HBoard** na lista de teclados.
+   2. **Escolher o HBoard** como teclado atual.
+   3. **Permitir o microfone** (só se for usar o ditado por voz).
+4. Use o campo "Toque aqui para testar o teclado" para experimentar.
+
+Requer Android 8.0 ou superior.
+
+## Precisão
+
+- **Teclas inteligentes:** enquanto você digita, a área de toque das letras mais prováveis cresce. Um toque na borda entre duas teclas vai para a letra que forma uma palavra.
+- **Aprende o seu toque:** mede o desvio dos seus dedos em cada tecla e passa a compensar.
+- **Corretor espacial:** considera onde você tocou, não só a letra que saiu. Por exemplo, "oara" vira "para", "cpm" vira "com" e "teh" vira "the".
+- **Acentos automáticos:** "nao" vira "não", "voce" vira "você" e "tambem" vira "também", sem trocar palavras que existem sem acento (como "esta" e "e").
+- **Desfazer a correção:** apertar ⌫ logo depois de uma correção devolve o que você digitou, e o teclado aprende a palavra.
+- **Bilíngue:** PT e EN ao mesmo tempo. O teclado percebe o idioma da frase e prioriza as palavras dele.
+- **Previsão da próxima palavra:** aprende as sequências de palavras que você usa.
+
+Resultados dos testes automáticos (`PrecisionTest`), com toques simulados com erro em torno do centro das teclas:
+
+| Cenário | Português | Inglês |
+|---|---|---|
+| Palavra final certa (toques com erro de ~25% da tecla) | 96,0% | 97,2% |
+| Palavra certa entre as sugestões | 99,2% | 99,2% |
+| Palavra certa "estragada" pela correção | 0% | 0% |
+| Deslize: 1ª opção certa | 90,5% | 89,8% |
+| Deslize: certa entre as 3 opções | 98,8% | 99,0% |
+
+## Recursos
+
+**Digitação (estilo Gboard)**
+- Layout QWERTY com a tecla ampliada ao tocar e símbolos na pressão longa (q→1, a→@…)
+- Acentos na pressão longa (á ã à â, é ê, ç…)
+- Digitação por deslize (swipe) com rastro
+- Deslizar no espaço move o cursor; deslizar no ⌫ seleciona palavras para apagar
+- Maiúscula automática, Caps Lock com dois toques no Shift, ponto com espaço duplo
+- Linha de números opcional, tecla Ç opcional
+- Teclados próprios para números e telefone; @ e .com em campos de e-mail e URL
+- Emojis com busca em português e inglês, recentes e tom de pele por emoji
+- Ditado por voz (usa o reconhecimento de voz do Android)
+- Atalhos de texto (ex.: "end" vira o seu endereço)
+- Edição de texto: setas, selecionar, copiar, recortar, colar, desfazer e refazer
+- Modo uma mão (esquerda/direita) e teclado flutuante arrastável
+- Barra de ferramentas recolhível e personalizável
+
+**Área de transferência (estilo Samsung)**
+- Histórico automático de textos e **imagens** copiados
+- Cartões em grade; toque para colar
+- **Fixar** itens (nunca são apagados)
+- Seleção múltipla: colar vários de uma vez, fixar ou apagar
+- Deslizar um cartão para apagar
+- Busca no histórico
+- Limite de itens e limpeza automática configuráveis
+- Ignora senhas e conteúdo marcado como sensível
+- Atalho para colar o que acabou de ser copiado na barra de sugestões
+
+**Personalização (estilo Samsung)**
+- Temas: claro, escuro, AMOLED, Material You (cores do papel de parede) e cores personalizadas
+- Cor de destaque e imagem de fundo (com escurecimento)
+- Bordas, opacidade, arredondamento e espaço entre teclas
+- Tamanho da fonte e negrito
+- Altura do teclado (também direto pelo botão "Modos")
+- Teclado dividido (automático em paisagem e tablets)
+- Som e vibração com volume, duração e intensidade
+
+**Gemini (IA)**
+- Corrigir, melhorar, deixar formal ou casual, resumir, expandir, adicionar emojis, traduzir (EN/PT/ES) e sugerir resposta
+- "Pedir…": peça qualquer coisa por escrito
+- Age sobre o texto selecionado ou sobre o campo inteiro; depois você escolhe Substituir, Inserir ou Copiar
+- Precisa de uma chave gratuita: crie em <https://aistudio.google.com/apikey> e cole em **Configurações → Gemini (IA)**. O modelo padrão é `gemini-flash-latest` e pode ser trocado.
+
+## Privacidade
+
+- Tudo o que o teclado aprende (palavras, sequências, ajuste de toque) e o histórico da área de transferência ficam **somente no aparelho**.
+- Campos de senha e modo anônimo não são aprendidos.
+- O único acesso à internet é o do Gemini, e só quando você usa um botão do Gemini. O texto vai direto para a API do Google com a sua chave.
+
+## Compilar
+
+```bash
+./gradlew assembleRelease          # APK em app/build/outputs/apk/release/
+./gradlew testReleaseUnitTest      # testes de precisão
+```
+
+O APK é assinado com a chave `app/hboard-release.jks`, que fica no repositório para que as atualizações instalem por cima da versão anterior. Se quiser publicar o app, gere uma chave própria e não a versione.
+
+## Créditos
+
+- Frequência de palavras: [wordfreq](https://github.com/rspeer/wordfreq) (CC BY-SA 4.0)
+- Dados de emoji: [Emojibase](https://emojibase.dev) (MIT)

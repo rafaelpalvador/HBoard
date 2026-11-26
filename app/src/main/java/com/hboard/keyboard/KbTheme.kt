@@ -1,0 +1,116 @@
+package com.hboard.keyboard
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.os.Build
+import java.io.File
+
+/** Resolved color palette for the keyboard, built from the user's appearance settings. */
+data class KbTheme(
+    val background: Int,
+    val key: Int,
+    val keySpecial: Int,
+    val keyPressed: Int,
+    val text: Int,
+    val hint: Int,
+    val accent: Int,
+    val onAccent: Int,
+    val popup: Int,
+    val popupText: Int,
+    val stripText: Int,
+    val divider: Int,
+    val isDark: Boolean,
+    val borders: Boolean,
+    val backgroundImage: Bitmap?,
+    val bgDim: Int,
+) {
+    companion object {
+        private fun parse(c: String, d: Int) = try { Color.parseColor(c.trim()) } catch (_: Exception) { d }
+
+        private fun withAlpha(c: Int, a: Int) = Color.argb(a.coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+
+        fun lum(c: Int): Double = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0
+
+        fun shade(c: Int, f: Float): Int {
+            // f > 0 lightens, f < 0 darkens
+            val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+            return if (f >= 0) Color.rgb((r + (255 - r) * f).toInt(), (g + (255 - g) * f).toInt(), (b + (255 - b) * f).toInt())
+            else Color.rgb((r * (1 + f)).toInt(), (g * (1 + f)).toInt(), (b * (1 + f)).toInt())
+        }
+
+        private var cachedBgPath: String? = null
+        private var cachedBgMod = 0L
+        private var cachedBg: Bitmap? = null
+
+        fun backgroundFile(ctx: Context) = File(ctx.filesDir, "keyboard_bg.jpg")
+
+        private fun loadBg(ctx: Context): Bitmap? {
+            val f = backgroundFile(ctx)
+            if (!f.exists()) { cachedBg = null; return null }
+            if (cachedBgPath == f.path && cachedBgMod == f.lastModified() && cachedBg != null) return cachedBg
+            cachedBg = try { BitmapFactory.decodeFile(f.path) } catch (_: Throwable) { null }
+            cachedBgPath = f.path; cachedBgMod = f.lastModified()
+            return cachedBg
+        }
+
+        fun from(ctx: Context, p: Prefs): KbTheme {
+            val nightSystem = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val accent = parse(p.accentColor, 0xFF1A73E8.toInt())
+            var mode = p.theme
+            if (mode == "system") mode = if (nightSystem) "dark" else "light"
+
+            var bg: Int; var key: Int; var special: Int; var text: Int
+            when (mode) {
+                "dark" -> { bg = 0xFF202124.toInt(); key = 0xFF3C4043.toInt(); special = 0xFF2D2F33.toInt(); text = 0xFFE8EAED.toInt() }
+                "amoled" -> { bg = Color.BLACK; key = 0xFF161616.toInt(); special = 0xFF0C0C0C.toInt(); text = 0xFFF1F3F4.toInt() }
+                "dynamic" -> {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        val r = ctx.resources
+                        if (nightSystem) {
+                            bg = r.getColor(android.R.color.system_neutral1_900, null)
+                            key = r.getColor(android.R.color.system_neutral2_700, null)
+                            special = r.getColor(android.R.color.system_neutral2_800, null)
+                            text = r.getColor(android.R.color.system_neutral1_50, null)
+                        } else {
+                            bg = r.getColor(android.R.color.system_neutral2_100, null)
+                            key = r.getColor(android.R.color.system_neutral1_10, null)
+                            special = r.getColor(android.R.color.system_accent2_100, null)
+                            text = r.getColor(android.R.color.system_neutral1_900, null)
+                        }
+                        val acc = r.getColor(if (nightSystem) android.R.color.system_accent1_300 else android.R.color.system_accent1_600, null)
+                        return build(ctx, p, bg, key, special, text, acc)
+                    } else {
+                        bg = 0xFFE8EAED.toInt(); key = Color.WHITE; special = 0xFFCDD1D7.toInt(); text = 0xFF202124.toInt()
+                    }
+                }
+                "custom" -> {
+                    bg = parse(p.customBg, 0xFF263238.toInt()); key = parse(p.customKey, 0xFF37474F.toInt())
+                    text = parse(p.customText, Color.WHITE)
+                    special = shade(key, if (lum(key) > 0.5) -0.12f else -0.18f)
+                }
+                else -> { bg = 0xFFE8EAED.toInt(); key = Color.WHITE; special = 0xFFCDD1D7.toInt(); text = 0xFF202124.toInt() }
+            }
+            return build(ctx, p, bg, key, special, text, accent)
+        }
+
+        private fun build(ctx: Context, p: Prefs, bg: Int, key0: Int, special0: Int, text: Int, accent: Int): KbTheme {
+            val dark = lum(bg) < 0.5
+            val alpha = (p.keyAlpha * 255 / 100)
+            val key = withAlpha(key0, alpha)
+            val special = withAlpha(special0, alpha)
+            val pressed = withAlpha(shade(key0, if (dark) 0.18f else -0.14f), 255)
+            val hint = withAlpha(text, 150)
+            val onAccent = if (lum(accent) > 0.6) Color.BLACK else Color.WHITE
+            val popup = if (dark) shade(key0, 0.1f) else Color.WHITE
+            return KbTheme(
+                background = bg, key = key, keySpecial = special, keyPressed = pressed, text = text, hint = hint,
+                accent = accent, onAccent = onAccent, popup = withAlpha(popup, 255), popupText = text,
+                stripText = text, divider = withAlpha(text, 40), isDark = dark, borders = p.keyBorders,
+                backgroundImage = loadBg(ctx), bgDim = p.bgDim,
+            )
+        }
+    }
+}

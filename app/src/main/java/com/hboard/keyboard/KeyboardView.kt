@@ -1,0 +1,498 @@
+package com.hboard.keyboard
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import androidx.core.content.ContextCompat
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+@SuppressLint("ViewConstructor")
+class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
+
+    interface Listener {
+        fun onKeyText(text: String, key: Key?, touch: Pt?)
+        fun onFunction(code: Int)
+        fun onLongPressFunction(code: Int): Boolean
+        fun onCursorMove(steps: Int)
+        fun onDeleteSwipe(words: Int, commit: Boolean)
+        fun onGestureStart()
+        fun onGesture(points: List<Pt>)
+        fun onKeyDownFeedback(key: Key)
+        fun currentCharWeights(): Map<Char, Float>?
+        fun onTouchSample(c: Char, dx: Float, dy: Float)
+        fun touchBias(c: Char): FloatArray?
+    }
+
+    var listener: Listener? = null
+    var theme: KbTheme = KbTheme.from(context, prefs)
+        set(v) { field = v; invalidate() }
+    var layout: KbLayout? = null
+        set(v) { field = v; requestLayout(); computeGeometry(); invalidate() }
+    var shiftState = 0          // 0 off, 1 one-shot, 2 caps lock
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var symbolsShifted = false
+    var enterLabel: String? = null
+    var enterIcon: Int = R.drawable.ic_enter
+        set(v) { field = v; invalidate() }
+    var spaceLabel: String = ""
+        set(v) { field = v; invalidate() }
+    var gestureEnabled = true
+    var splitActive = false
+        set(v) { field = v; computeGeometry(); invalidate() }
+
+    private val dp = resources.displayMetrics.density
+    private val sp = resources.displayMetrics.scaledDensity
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private val iconCache = HashMap<Int, Drawable>()
+
+    private var keyUnitW = 1f
+    private var rowH = 1f
+
+    // ---------------- geometry ----------------
+    fun keyboardHeightPx(): Int {
+        val l = layout ?: return (220 * dp).toInt()
+        val base = 52f * dp * prefs.heightScale / 100f
+        val isNum = l.id == "numpad" || l.id == "phone"
+        return (l.rows.sumOf { (it.heightFactor * base * (if (isNum) 1.05f else 1f)).toDouble() } + 6 * dp + prefs.bottomPadding * dp).toInt()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        setMeasuredDimension(w, keyboardHeightPx())
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { computeGeometry() }
+
+    var touch: TouchModel? = null
+        private set
+
+    private fun computeGeometry() {
+        val l = layout ?: return
+        val w = width.toFloat(); if (w <= 0) return
+        val usableH = keyboardHeightPx() - 6 * dp - prefs.bottomPadding * dp
+        val (uw, rh) = layoutKeys(l, w, 3 * dp, usableH, 2 * dp, splitActive)
+        keyUnitW = uw; rowH = rh
+        touch = TouchModel(l, uw, rh)
+    }
+
+    fun letterGeometry(): SwipeDecoder.Geometry = touch?.geometry() ?: SwipeDecoder.Geometry(emptyMap(), 1f, 1f)
+
+    /** Spatial cost model used by the corrector: how plausible is it that touch [p] meant char [c]. */
+    fun spatialCost(p: Pt?, typed: Char, c: Char): Float = touch?.spatialCost(p, typed, c) ?: 1f
+
+    // ---------------- drawing ----------------
+    private fun icon(res: Int): Drawable = iconCache.getOrPut(res) { ContextCompat.getDrawable(context, res)!!.mutate() }
+
+    override fun onDraw(canvas: Canvas) {
+        val t = theme
+        val l = layout ?: return
+        // The background (color or image) is painted by the parent container so the strip matches.
+
+        val gx = 3f * dp * prefs.keyGap / 100f
+        val gy = 4.5f * dp * prefs.keyGap / 100f
+        val radius = prefs.cornerRadius * dp
+        val fontScale = prefs.fontScale / 100f
+        val tf = if (prefs.boldKeys) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        textPaint.typeface = tf
+        val upper = shiftState != 0
+
+        for (k in l.allKeys) {
+            val pressed = pointers.values.any { it.key === k && it.mode != Mode.GESTURE }
+            rect.set(k.x + gx / 2, k.y + gy / 2, k.x + k.w - gx / 2, k.y + k.h - gy / 2)
+            val special = k.kind == KeyKind.FUNCTION
+            val isEnter = k.kind == KeyKind.ENTER
+            val bg = when {
+                isEnter -> t.accent
+                pressed -> t.keyPressed
+                special -> t.keySpecial
+                else -> t.key
+            }
+            val drawBg = t.borders || pressed || isEnter
+            if (drawBg) {
+                keyPaint.color = if (pressed && isEnter) KbTheme.shade(t.accent, -0.15f) else bg
+                if (isEnter && !t.borders) {
+                    val r = min(rect.width(), rect.height()) / 2f * 0.95f
+                    canvas.drawCircle(rect.centerX(), rect.centerY(), r, keyPaint)
+                } else {
+                    if (t.borders && !t.isDark && !pressed) {
+                        shadowPaint.color = android.graphics.Color.argb(40, 0, 0, 0)
+                        canvas.drawRoundRect(rect.left, rect.top + 1.2f * dp, rect.right, rect.bottom + 1.2f * dp, radius, radius, shadowPaint)
+                    }
+                    canvas.drawRoundRect(rect, radius, radius, keyPaint)
+                }
+            }
+            val fg = if (isEnter) t.onAccent else t.text
+            when (k.code) {
+                Codes.SHIFT -> drawIcon(canvas, when (shiftState) { 2 -> R.drawable.ic_shift_lock; 1 -> R.drawable.ic_shift_on; else -> R.drawable.ic_shift }, rect, fg, 0.42f)
+                Codes.DELETE -> drawIcon(canvas, R.drawable.ic_backspace, rect, fg, 0.42f)
+                Codes.ENTER -> if (enterLabel != null) drawLabel(canvas, enterLabel!!, rect, fg, 15f * fontScale) else drawIcon(canvas, enterIcon, rect, fg, 0.42f)
+                Codes.EMOJI -> drawIcon(canvas, R.drawable.ic_emoji, rect, fg, 0.42f)
+                Codes.GLOBE -> drawIcon(canvas, R.drawable.ic_globe, rect, fg, 0.42f)
+                Codes.SPACE -> if (spaceLabel.isNotEmpty()) {
+                    textPaint.color = t.hint; textPaint.textSize = 12f * sp * fontScale
+                    canvas.drawText(spaceLabel, rect.centerX(), rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+                }
+                else -> {
+                    val lbl = if (k.isLetter && upper) k.label.uppercase() else k.label
+                    val size = when {
+                        k.kind == KeyKind.FUNCTION -> 14.5f
+                        k.isLetter -> 23f
+                        lbl.length > 2 -> 15f
+                        layout?.id == "numpad" || layout?.id == "phone" -> 24f
+                        else -> 21f
+                    } * fontScale
+                    if (k.hint != null && (layout?.id == "phone")) {
+                        drawLabel(canvas, lbl, RectF(rect.left, rect.top, rect.right, rect.bottom - rect.height() * 0.18f), fg, size)
+                        hintPaint.color = t.hint; hintPaint.textSize = 9.5f * sp * fontScale
+                        canvas.drawText(k.hint, rect.centerX(), rect.bottom - rect.height() * 0.14f, hintPaint)
+                    } else {
+                        drawLabel(canvas, lbl, rect, fg, size)
+                        if (k.hint != null && k.isLetter) {
+                            hintPaint.color = t.hint; hintPaint.textSize = 10f * sp * fontScale
+                            canvas.drawText(k.hint, rect.right - 7f * dp, rect.top + 13f * dp, hintPaint)
+                        }
+                    }
+                }
+            }
+        }
+
+        drawTrail(canvas)
+
+        // Key preview bubbles and long-press popups are drawn last so they float above everything.
+        for (p in pointers.values) {
+            if (p.mode == Mode.POPUP) drawPopup(canvas, p)
+            else if (p.mode == Mode.NORMAL && p.showPreview) drawPreview(canvas, p.key!!)
+        }
+    }
+
+    private fun drawLabel(c: Canvas, s: String, r: RectF, color: Int, sizeSp: Float) {
+        textPaint.color = color
+        textPaint.textSize = sizeSp * sp
+        var tw = textPaint.measureText(s)
+        while (tw > r.width() * 0.9f && textPaint.textSize > 8 * sp) { textPaint.textSize -= sp; tw = textPaint.measureText(s) }
+        c.drawText(s, r.centerX(), r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+    }
+
+    private fun drawIcon(c: Canvas, res: Int, r: RectF, color: Int, frac: Float) {
+        val d = icon(res)
+        val s = (min(r.height(), r.width()) * frac).toInt().coerceAtLeast((18 * dp).toInt()).coerceAtMost((26 * dp).toInt())
+        val l = (r.centerX() - s / 2).toInt(); val tp = (r.centerY() - s / 2).toInt()
+        d.setBounds(l, tp, l + s, tp + s)
+        d.setTint(color)
+        d.draw(c)
+    }
+
+    private fun drawPreview(c: Canvas, k: Key) {
+        if (!prefs.keyPopup || k.kind != KeyKind.LETTER && k.kind != KeyKind.CHAR) return
+        val t = theme
+        val w = k.w * 1.05f; val h = k.h * 1.25f
+        val left = (k.cx - w / 2).coerceIn(0f, width - w)
+        val bottom = k.y + 2 * dp
+        rect.set(left, bottom - h, left + w, bottom)
+        shadowPaint.color = android.graphics.Color.argb(60, 0, 0, 0)
+        c.drawRoundRect(rect.left, rect.top + 2 * dp, rect.right, rect.bottom + 2 * dp, 10 * dp, 10 * dp, shadowPaint)
+        keyPaint.color = t.popup
+        c.drawRoundRect(rect, 10 * dp, 10 * dp, keyPaint)
+        val lbl = if (k.isLetter && shiftState != 0) k.label.uppercase() else k.label
+        drawLabel(c, lbl, rect, t.popupText, 28f * prefs.fontScale / 100f)
+    }
+
+    private fun popupGeometry(p: Ptr): Pair<RectF, Float> {
+        val k = p.key!!
+        val n = p.popupItems.size
+        val cellW = max(k.w * 0.9f, 34 * dp)
+        val cols = min(n, 8)
+        val rows = (n + cols - 1) / cols
+        val w = cellW * cols
+        val h = k.h * 1.0f * rows
+        val left = (k.cx - cellW / 2).coerceAtMost(width - w).coerceAtLeast(0f).let {
+            // Prefer extending towards the keyboard's center.
+            if (k.cx > width / 2) (k.cx + cellW / 2 - w).coerceAtLeast(0f) else it
+        }
+        return RectF(left, k.y - h + 4 * dp, left + w, k.y + 4 * dp) to cellW
+    }
+
+    private fun drawPopup(c: Canvas, p: Ptr) {
+        val t = theme
+        val (r, cellW) = popupGeometry(p)
+        val cols = min(p.popupItems.size, 8)
+        val cellH = r.height() / ((p.popupItems.size + cols - 1) / cols)
+        shadowPaint.color = android.graphics.Color.argb(70, 0, 0, 0)
+        c.drawRoundRect(r.left, r.top + 2 * dp, r.right, r.bottom + 2 * dp, 10 * dp, 10 * dp, shadowPaint)
+        keyPaint.color = t.popup
+        c.drawRoundRect(r, 10 * dp, 10 * dp, keyPaint)
+        val upper = shiftState != 0 && p.key!!.isLetter
+        p.popupItems.forEachIndexed { i, s ->
+            val col = i % cols; val row = i / cols
+            val cr = RectF(r.left + col * cellW, r.top + row * cellH, r.left + (col + 1) * cellW, r.top + (row + 1) * cellH)
+            if (i == p.popupSel) {
+                keyPaint.color = t.accent
+                c.drawRoundRect(cr.left + 2 * dp, cr.top + 3 * dp, cr.right - 2 * dp, cr.bottom - 3 * dp, 8 * dp, 8 * dp, keyPaint)
+            }
+            drawLabel(c, if (upper) s.uppercase() else s, cr, if (i == p.popupSel) t.onAccent else t.popupText, if (s.length > 2) 14f else 20f)
+        }
+    }
+
+    // ---------------- gesture trail ----------------
+    private val trail = ArrayList<Pair<Pt, Long>>()
+
+    private fun drawTrail(c: Canvas) {
+        if (trail.size < 2 || !prefs.swipeTrail) return
+        val now = SystemClock.uptimeMillis()
+        val life = 260L
+        trailPaint.color = theme.accent
+        for (i in 1 until trail.size) {
+            val age = now - trail[i].second
+            if (age > life) continue
+            val f = 1f - age.toFloat() / life
+            trailPaint.alpha = (255 * f).toInt().coerceIn(0, 255)
+            trailPaint.strokeWidth = (2f + 5f * f) * dp
+            c.drawLine(trail[i - 1].first.x, trail[i - 1].first.y, trail[i].first.x, trail[i].first.y, trailPaint)
+        }
+        if (pointers.values.any { it.mode == Mode.GESTURE } || trail.any { now - it.second < life }) postInvalidateOnAnimation()
+        else trail.clear()
+    }
+
+    // ---------------- touch ----------------
+    private enum class Mode { NORMAL, POPUP, SPACE_CURSOR, DELETE_SWIPE, GESTURE, CONSUMED }
+
+    private inner class Ptr(val id: Int) {
+        var key: Key? = null
+        var downX = 0f; var downY = 0f; var x = 0f; var y = 0f
+        var corrX = 0f; var corrY = 0f
+        var mode = Mode.NORMAL
+        var showPreview = false
+        var popupItems: List<String> = emptyList()
+        var popupSel = 0
+        var cursorAccum = 0f
+        var deleteWords = 0
+        var gesture = ArrayList<Pt>()
+        var longPress: Runnable? = null
+        var repeat: Runnable? = null
+        var repeatCount = 0
+    }
+
+    private val pointers = LinkedHashMap<Int, Ptr>()
+    private var lastShiftTap = 0L
+
+    private fun nearestKey(x: Float, y: Float): Key? = touch?.nearestKey(x, y)
+
+    /** Precise hit testing: touch-offset correction + language-aware dynamic key targets. */
+    private fun hitTest(x0: Float, y0: Float, p: Ptr): Key? {
+        val tm = touch ?: return null
+        val bias: ((Char) -> FloatArray?)? = if (prefs.touchLearning) { c -> listener?.touchBias(c) } else null
+        val weights = if (prefs.adaptiveHitbox && layout?.id == "alpha") listener?.currentCharWeights() else null
+        val h = tm.hit(x0, y0, bias, weights) ?: return null
+        p.corrX = h.x; p.corrY = h.y
+        return h.key
+    }
+
+    /** Exposed for tests: the key the keyboard would pick for a touch at (x, y). */
+    internal fun hitForTest(x: Float, y: Float): Key? = hitTest(x, y, Ptr(-1))
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val idx = e.actionIndex
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                // Rolling input: a new finger commits any key still held by another finger.
+                for (o in pointers.values.toList()) if (o.mode == Mode.NORMAL && o.key?.code != Codes.SHIFT) { commit(o); o.mode = Mode.CONSUMED; o.showPreview = false; cancelTimers(o) }
+                val p = Ptr(e.getPointerId(idx))
+                p.downX = e.getX(idx); p.downY = e.getY(idx); p.x = p.downX; p.y = p.downY
+                p.key = hitTest(p.downX, p.downY, p)
+                val k = p.key ?: return true
+                pointers[p.id] = p
+                listener?.onKeyDownFeedback(k)
+                p.showPreview = k.kind == KeyKind.LETTER || k.kind == KeyKind.CHAR
+                if (k.code == Codes.SHIFT) handleShiftDown()
+                scheduleLongPress(p)
+                if (k.code == Codes.DELETE) p.repeatCount = 0
+                if (k.isLetter && pointers.size == 1) { p.gesture.clear(); p.gesture += Pt(p.downX, p.downY) }
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until e.pointerCount) {
+                    val p = pointers[e.getPointerId(i)] ?: continue
+                    p.x = e.getX(i); p.y = e.getY(i)
+                    onMove(p)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val p = pointers.remove(e.getPointerId(idx)) ?: return true
+                p.x = e.getX(idx); p.y = e.getY(idx)
+                onUp(p)
+                invalidate()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pointers.values.forEach { cancelTimers(it) }
+                pointers.clear(); trail.clear(); invalidate()
+            }
+        }
+        return true
+    }
+
+    private fun handleShiftDown() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastShiftTap < 320) { listener?.onLongPressFunction(Codes.SHIFT); lastShiftTap = 0 }
+        else { listener?.onFunction(Codes.SHIFT); lastShiftTap = now }
+    }
+
+    private fun onMove(p: Ptr) {
+        val k = p.key ?: return
+        val dx = p.x - p.downX; val dy = p.y - p.downY
+        when (p.mode) {
+            Mode.NORMAL -> {
+                val dist = hypot(dx, dy)
+                if (k.isLetter && gestureEnabled && prefs.swipeTyping && pointers.size == 1 && layout?.id == "alpha" && dist > keyUnitW * 0.5f) {
+                    p.mode = Mode.GESTURE; p.showPreview = false; cancelTimers(p)
+                    listener?.onGestureStart()
+                    trail.clear()
+                    val t0 = SystemClock.uptimeMillis()
+                    for (g in p.gesture) trail += Pt(g.x, g.y) to t0
+                    addGesturePoint(p)
+                    invalidate(); return
+                }
+                if (k.kind == KeyKind.SPACE && prefs.spaceCursor && abs(dx) > keyUnitW * 0.4f) {
+                    p.mode = Mode.SPACE_CURSOR; cancelTimers(p); p.cursorAccum = p.downX; p.showPreview = false; onMove(p); invalidate(); return
+                }
+                if (k.code == Codes.DELETE && prefs.deleteSwipe && dx < -keyUnitW * 0.6f) {
+                    p.mode = Mode.DELETE_SWIPE; cancelTimers(p); p.deleteWords = 0; onMove(p); return
+                }
+                if (k.isLetter) p.gesture += Pt(p.x, p.y)
+                // Slide to another key (non-letters or gesture disabled): follow the finger.
+                if (!k.isLetter || !prefs.swipeTyping || layout?.id != "alpha") {
+                    if (!k.contains(p.x, p.y) && k.kind != KeyKind.SPACE && k.code != Codes.DELETE && k.code != Codes.SHIFT) {
+                        val nk = nearestKey(p.x, p.y)
+                        if (nk != null && nk !== k && (nk.kind == KeyKind.CHAR || nk.kind == KeyKind.LETTER)) {
+                            cancelTimers(p); p.key = nk; p.corrX = p.x; p.corrY = p.y; p.showPreview = true; scheduleLongPress(p); invalidate()
+                        }
+                    }
+                }
+            }
+            Mode.POPUP -> {
+                val (r, cellW) = popupGeometry(p)
+                val cols = min(p.popupItems.size, 8)
+                val cellH = r.height() / ((p.popupItems.size + cols - 1) / cols)
+                val col = ((p.x - r.left) / cellW).toInt().coerceIn(0, cols - 1)
+                val row = ((p.y - r.top) / cellH).toInt().coerceIn(0, (p.popupItems.size - 1) / cols)
+                val sel = (row * cols + col).coerceIn(0, p.popupItems.size - 1)
+                if (sel != p.popupSel) { p.popupSel = sel; invalidate() }
+            }
+            Mode.SPACE_CURSOR -> {
+                val step = keyUnitW * 0.42f
+                val steps = ((p.x - p.cursorAccum) / step).toInt()
+                if (steps != 0) { listener?.onCursorMove(steps); p.cursorAccum += steps * step }
+            }
+            Mode.DELETE_SWIPE -> {
+                val words = ((-dx - keyUnitW * 0.3f) / (keyUnitW * 0.9f)).toInt().coerceAtLeast(0)
+                if (words != p.deleteWords) { p.deleteWords = words; listener?.onDeleteSwipe(words, false) }
+            }
+            Mode.GESTURE -> { addGesturePoint(p); invalidate() }
+            Mode.CONSUMED -> {}
+        }
+    }
+
+    private fun addGesturePoint(p: Ptr) {
+        val last = p.gesture.lastOrNull()
+        if (last == null || hypot(last.x - p.x, last.y - p.y) > 2 * dp) {
+            p.gesture += Pt(p.x, p.y)
+            trail += Pt(p.x, p.y) to SystemClock.uptimeMillis()
+        }
+    }
+
+    private fun onUp(p: Ptr) {
+        cancelTimers(p)
+        when (p.mode) {
+            Mode.NORMAL -> if (p.key?.code != Codes.SHIFT) commit(p)
+            Mode.POPUP -> {
+                val s = p.popupItems.getOrNull(p.popupSel)
+                if (s != null) listener?.onKeyText(s, null, null)
+            }
+            Mode.DELETE_SWIPE -> listener?.onDeleteSwipe(p.deleteWords, true)
+            Mode.GESTURE -> listener?.onGesture(p.gesture.toList())
+            else -> {}
+        }
+        p.mode = Mode.CONSUMED
+    }
+
+    private fun commit(p: Ptr) {
+        val k = p.key ?: return
+        if (k.code == Codes.DELETE && p.repeatCount > 0) return
+        when (k.kind) {
+            KeyKind.LETTER, KeyKind.CHAR -> {
+                if (k.isLetter) {
+                    val dx = (p.corrX - k.cx) / keyUnitW; val dy = (p.corrY - k.cy) / rowH
+                    if (dx * dx + dy * dy < 0.2f) listener?.onTouchSample(k.label[0], (p.downX - k.cx) / keyUnitW, (p.downY - k.cy) / rowH)
+                }
+                listener?.onKeyText(k.text, k, Pt(p.corrX, p.corrY))
+            }
+            KeyKind.SPACE -> listener?.onFunction(Codes.SPACE)
+            else -> listener?.onFunction(k.code)
+        }
+    }
+
+    private fun scheduleLongPress(p: Ptr) {
+        val k = p.key ?: return
+        val delay = if (k.code == Codes.DELETE) 380L else prefs.longPressDelay.toLong()
+        val r = Runnable {
+            if (p.mode != Mode.NORMAL || !pointers.containsKey(p.id)) return@Runnable
+            when {
+                k.code == Codes.DELETE -> startRepeat(p)
+                k.popup.isNotEmpty() -> {
+                    p.mode = Mode.POPUP; p.showPreview = false
+                    p.popupItems = k.popup; p.popupSel = 0
+                    listener?.onKeyDownFeedback(k)
+                    invalidate()
+                }
+                k.kind == KeyKind.FUNCTION || k.kind == KeyKind.SPACE || k.kind == KeyKind.ENTER -> {
+                    val code = if (k.kind == KeyKind.SPACE) Codes.SPACE else k.code
+                    if (k.code != Codes.SHIFT && listener?.onLongPressFunction(code) == true) { p.mode = Mode.CONSUMED; invalidate() }
+                }
+            }
+        }
+        p.longPress = r
+        handler.postDelayed(r, delay)
+    }
+
+    private fun startRepeat(p: Ptr) {
+        val r = object : Runnable {
+            override fun run() {
+                if (!pointers.containsKey(p.id) || p.mode != Mode.NORMAL) return
+                p.repeatCount++
+                listener?.onFunction(if (p.repeatCount > 22) Codes.DELETE * 100 else Codes.DELETE)
+                handler.postDelayed(this, if (p.repeatCount > 22) 110L else if (p.repeatCount > 8) 35L else 55L)
+            }
+        }
+        p.repeat = r
+        handler.post(r)
+    }
+
+    private fun cancelTimers(p: Ptr) {
+        p.longPress?.let { handler.removeCallbacks(it) }; p.longPress = null
+        p.repeat?.let { handler.removeCallbacks(it) }; p.repeat = null
+    }
+
+    fun cancelAll() {
+        pointers.values.forEach { cancelTimers(it) }
+        pointers.clear(); trail.clear(); invalidate()
+    }
+}

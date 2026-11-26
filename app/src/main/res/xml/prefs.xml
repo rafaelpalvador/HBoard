@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory app:title="Primeiros passos" app:iconSpaceReserved="false">
+        <Preference app:key="setup_enable" app:title="1. Ativar o HBoard" app:summary="Ligue o HBoard na lista de teclados do Android" app:iconSpaceReserved="false" />
+        <Preference app:key="setup_select" app:title="2. Escolher o HBoard" app:summary="Defina o HBoard como teclado atual" app:iconSpaceReserved="false" />
+        <Preference app:key="setup_mic" app:title="3. Permitir microfone (ditado por voz)" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Idiomas" app:iconSpaceReserved="false">
+        <MultiSelectListPreference app:key="languages" app:title="Idiomas do teclado" app:entries="@array/lang_entries" app:entryValues="@array/lang_values" app:defaultValue="@array/lang_values" app:summary="Digite em vários idiomas ao mesmo tempo, sem trocar" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Precisão e correção" app:iconSpaceReserved="false">
+        <ListPreference app:key="autocorrect" app:title="Correção automática" app:entries="@array/autocorrect_entries" app:entryValues="@array/autocorrect_values" app:defaultValue="normal" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="adaptive_hitbox" app:title="Teclas inteligentes" app:summary="Aumenta a área das letras mais prováveis enquanto você digita (toques na borda vão para a letra certa)" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="touch_learning" app:title="Aprender seu jeito de tocar" app:summary="Corrige automaticamente o desvio dos seus dedos em cada tecla" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="suggestions" app:title="Mostrar sugestões" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="next_word" app:title="Prever a próxima palavra" app:summary="Aprende as sequências de palavras que você usa" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="learn_words" app:title="Aprender palavras novas" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="undo_autocorrect" app:title="Desfazer correção com ⌫" app:summary="Apagar logo após uma correção restaura o que você digitou" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="auto_caps" app:title="Maiúscula automática" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="double_space_period" app:title="Ponto com espaço duplo" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="auto_space_punct" app:title="Ajustar espaço antes da pontuação" app:summary="Remove o espaço automático antes de . , ! ?" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <Preference app:key="user_words" app:title="Dicionário pessoal" app:summary="Veja e remova palavras aprendidas" app:iconSpaceReserved="false" />
+        <Preference app:key="shortcuts" app:title="Atalhos de texto" app:summary="Ex.: &quot;end&quot; vira seu endereço completo" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Gestos" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="swipe_typing" app:title="Digitação por deslize" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="swipe_trail" app:title="Mostrar rastro do gesto" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="space_cursor" app:title="Deslizar no espaço move o cursor" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="delete_swipe" app:title="Deslizar no ⌫ apaga palavras" app:defaultValue="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Teclas" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="number_row" app:title="Linha de números" app:defaultValue="false" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="long_press_hints" app:title="Mostrar símbolos nas teclas" app:summary="Pressione e segure para usar" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="key_popup" app:title="Ampliar tecla ao tocar" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="emoji_key" app:title="Tecla de emoji" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="globe_key" app:title="Tecla de idioma" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="cedilla_key" app:title="Tecla Ç" app:defaultValue="false" app:iconSpaceReserved="false" />
+        <ListPreference app:key="split_mode" app:title="Teclado dividido" app:entries="@array/split_entries" app:entryValues="@array/split_values" app:defaultValue="auto" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="long_press_delay" app:title="Tempo da pressão longa (ms)" app:min="150" android:max="700" app:defaultValue="300" app:showSeekBarValue="true" app:seekBarIncrement="25" app:iconSpaceReserved="false" />
+        <Preference app:key="toolbar_order" app:title="Organizar barra de ferramentas" app:summary="Escolha e ordene os botões acima do teclado" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Aparência" app:iconSpaceReserved="false">
+        <ListPreference app:key="theme" app:title="Tema" app:entries="@array/theme_entries" app:entryValues="@array/theme_values" app:defaultValue="system" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="accent_color" app:title="Cor de destaque" app:entries="@array/accent_entries" app:entryValues="@array/accent_values" app:defaultValue="#1A73E8" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="custom_bg" app:title="Cor de fundo (personalizado)" app:defaultValue="#263238" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="custom_key" app:title="Cor das teclas (personalizado)" app:defaultValue="#37474F" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="custom_text" app:title="Cor do texto (personalizado)" app:defaultValue="#FFFFFF" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="bg_image" app:title="Imagem de fundo" app:summary="Escolha uma foto para o fundo do teclado" app:iconSpaceReserved="false" />
+        <Preference app:key="bg_image_remove" app:title="Remover imagem de fundo" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="bg_dim" app:title="Escurecer imagem (%)" app:min="0" android:max="80" app:defaultValue="30" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="key_borders" app:title="Bordas das teclas" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="key_alpha" app:title="Opacidade das teclas (%)" app:min="0" android:max="100" app:defaultValue="100" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="corner_radius" app:title="Arredondamento das teclas" app:min="0" android:max="24" app:defaultValue="6" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="key_gap" app:title="Espaço entre teclas (%)" app:min="0" android:max="200" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="10" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="font_scale" app:title="Tamanho da fonte (%)" app:min="70" android:max="150" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="bold_keys" app:title="Letras em negrito" app:defaultValue="false" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="height_scale" app:title="Altura do teclado (%)" app:min="60" android:max="160" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="bottom_padding" app:title="Espaço abaixo do teclado (dp)" app:min="0" android:max="60" app:defaultValue="0" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Som e vibração" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="sound" app:title="Som ao tocar" app:defaultValue="false" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="sound_volume" app:title="Volume do som (%)" app:min="5" android:max="100" app:defaultValue="40" app:showSeekBarValue="true" app:dependency="sound" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="vibration" app:title="Vibrar ao tocar" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="vibration_ms" app:title="Duração da vibração (ms)" app:min="1" android:max="60" app:defaultValue="12" app:showSeekBarValue="true" app:dependency="vibration" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="vibration_strength" app:title="Intensidade da vibração (%)" app:min="5" android:max="100" app:defaultValue="60" app:showSeekBarValue="true" app:dependency="vibration" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Área de transferência" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="clip_enabled" app:title="Salvar histórico do que você copia" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="clip_images" app:title="Salvar imagens copiadas" app:defaultValue="true" app:dependency="clip_enabled" app:iconSpaceReserved="false" />
+        <ListPreference app:key="clip_max" app:title="Limite de itens (não fixados)" app:entries="@array/clip_max_entries" app:entryValues="@array/clip_max_values" app:defaultValue="100" app:useSimpleSummaryProvider="true" app:dependency="clip_enabled" app:iconSpaceReserved="false" />
+        <ListPreference app:key="clip_expire" app:title="Apagar itens não fixados" app:entries="@array/clip_expire_entries" app:entryValues="@array/clip_expire_values" app:defaultValue="0" app:useSimpleSummaryProvider="true" app:dependency="clip_enabled" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="clip_skip_sensitive" app:title="Não salvar senhas e dados sensíveis" app:defaultValue="true" app:dependency="clip_enabled" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="clip_suggest" app:title="Sugerir o que acabou de copiar" app:summary="Mostra um atalho para colar na barra de sugestões" app:defaultValue="true" app:dependency="clip_enabled" app:iconSpaceReserved="false" />
+        <Preference app:key="clip_clear" app:title="Limpar todo o histórico" app:summary="Inclui itens fixados" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Gemini (IA)" app:iconSpaceReserved="false">
+        <EditTextPreference app:key="gemini_key" app:title="Chave de API do Gemini" app:summary="Crie grátis em aistudio.google.com/apikey" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="gemini_model" app:title="Modelo" app:defaultValue="gemini-flash-latest" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="gemini_get_key" app:title="Obter uma chave de API" app:summary="Abre o Google AI Studio" app:iconSpaceReserved="false" />
+        <Preference app:key="gemini_test" app:title="Testar conexão" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Privacidade" app:iconSpaceReserved="false">
+        <Preference app:key="reset_learning" app:title="Apagar tudo o que o teclado aprendeu" app:summary="Palavras, sequências e ajuste de toque" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Sobre" app:iconSpaceReserved="false">
+        <Preference app:key="about" app:title="HBoard" app:summary="Dicionários: wordfreq (CC BY-SA 4.0). Emojis: Emojibase (MIT)." app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+</PreferenceScreen>
