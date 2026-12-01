@@ -5,9 +5,9 @@ Teclado Android focado em **precisão para escrever**, com digitação no estilo
 ## Instalar pelo Obtainium (atualizações automáticas)
 
 1. Instale o [Obtainium](https://github.com/ImranR98/Obtainium).
-2. Toque em **Adicionar app** e cole: `https://github.com/rafaelpalvador/hboard`
-   (ou abra no celular o link `obtainium://add/https://github.com/rafaelpalvador/hboard`).
-3. Toque em **Adicionar** e depois em **Instalar**.
+2. Abra no celular: `obtainium://add/https://raw.githubusercontent.com/rafaelpalvador/hboard/main/apk/HBoard.apk`
+   (ou, no Obtainium, toque em **Adicionar app** e cole `https://raw.githubusercontent.com/rafaelpalvador/hboard/main/apk/HBoard.apk`).
+3. Toque em **Adicionar** e depois em **Instalar**. Quando o APK do repositório mudar, o Obtainium oferece a atualização.
 
 As versões novas chegam pelas [Releases](https://github.com/rafaelpalvador/hboard/releases). Para publicar uma: aba **Actions** → **Publicar release (Obtainium)** → **Run workflow**. A automação compila o APK e cria a release `vX.Y.Z` com a versão do `app/build.gradle.kts`.
 
