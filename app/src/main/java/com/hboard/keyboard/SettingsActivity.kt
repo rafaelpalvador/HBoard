@@ -39,10 +39,20 @@ import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 import java.io.FileOutputStream
 
+/**
+ * Android 15+ draws apps edge to edge: keep content clear of the status bar, the navigation bar
+ * and the keyboard, and show the screen title ourselves (the theme has no action bar).
+ */
 private fun Activity.applySystemBarPadding(v: View) {
+    if (v is LinearLayout && v.orientation == LinearLayout.VERTICAL) {
+        v.addView(TextView(this).apply {
+            text = title; textSize = 22f
+            setPadding(dpi(16), dpi(14), dpi(16), dpi(10))
+        }, 0)
+    }
     ViewCompat.setOnApplyWindowInsetsListener(v) { view, insets ->
-        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-        view.setPadding(b.left, 0, b.right, b.bottom)
+        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+        view.setPadding(b.left, b.top, b.right, b.bottom)
         insets
     }
 }
