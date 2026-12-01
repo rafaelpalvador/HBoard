@@ -1,0 +1,48 @@
+name: Publicar release (Obtainium)
+
+# Compila o APK e publica uma Release com ele anexado.
+# O Obtainium acompanha essas releases e avisa quando há versão nova.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compilar APK
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Ler versão
+        id: v
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/release/app-release.apk "HBoard-$VERSION.apk"
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "HBoard-$VERSION.apk" --clobber
+          else
+            gh release create "$TAG" "HBoard-$VERSION.apk" --target "$GITHUB_SHA" \
+              --title "HBoard $VERSION" \
+              --notes "Baixe HBoard-$VERSION.apk ou adicione este repositório no Obtainium para receber atualizações automáticas."
+          fi
