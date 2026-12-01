@@ -55,8 +55,8 @@ class ResizeOverlay(
             setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
             elevation = 6 * dp
         }
-        info = TextView(ctx).apply { setTextColor(t.popupText); textSize = 13.5f; gravity = Gravity.CENTER }
-        box.addView(info)
+        info = TextView(ctx).apply { setTextColor(t.popupText); textSize = 13f; gravity = Gravity.CENTER; maxLines = 4 }
+        box.addView(info, LinearLayout.LayoutParams((290 * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         row.addView(chip(ctx, "Redefinir", t) {
             prefs.setHeightExact(100); prefs.setBottomPadding(0); prefs.sideLeft = 0; prefs.sideRight = 0
@@ -72,7 +72,7 @@ class ResizeOverlay(
     }
 
     private fun refreshInfo() {
-        info.text = "Arraste as bordas para ajustar\nAltura ${prefs.heightScale}% · Laterais ${prefs.sideLeft}/${prefs.sideRight} dp · Base ${prefs.bottomPadding} dp"
+        info.text = "Arraste as bordas para ajustar\nAltura ${prefs.heightScale}%  ·  Laterais ${prefs.sideLeft}/${prefs.sideRight}  ·  Base ${prefs.bottomPadding}"
     }
 
     private fun frame(): RectF {
@@ -95,7 +95,7 @@ class ResizeOverlay(
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val f = frame()
-        val grab = 34 * dp
+        val grab = 40 * dp
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 zone = when {

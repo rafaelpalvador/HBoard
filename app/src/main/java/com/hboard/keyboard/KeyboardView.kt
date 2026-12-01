@@ -209,12 +209,14 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                         hintPaint.color = t.hint; hintPaint.textSize = 9.5f * sp * fontScale
                         canvas.drawText(k.hint, rect.centerX(), rect.bottom - rect.height() * 0.14f, hintPaint)
                     } else {
-                        drawLabel(canvas, lbl, rect, fg, finalSize)
                         if (k.hint != null && k.isLetter) {
+                            // Letter sits a little lower and the digit hugs the top-right corner, so they never touch.
+                            val shifted = RectF(rect.left, rect.top + rect.height() * 0.08f, rect.right, rect.bottom + rect.height() * 0.08f)
+                            drawLabel(canvas, lbl, shifted, fg, finalSize * 0.96f)
                             hintPaint.color = t.hint
-                            hintPaint.textSize = 11f * sp * prefs.hintScale / 100f
-                            canvas.drawText(k.hint, rect.right - 7.5f * dp, rect.top + 4f * dp - hintPaint.ascent(), hintPaint)
-                        }
+                            hintPaint.textSize = 10f * sp * prefs.hintScale / 100f
+                            canvas.drawText(k.hint, rect.right - 5.5f * dp, rect.top + 2f * dp - hintPaint.ascent(), hintPaint)
+                        } else drawLabel(canvas, lbl, rect, fg, finalSize)
                     }
                 }
             }
