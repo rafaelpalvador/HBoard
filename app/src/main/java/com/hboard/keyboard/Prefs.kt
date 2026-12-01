@@ -35,7 +35,8 @@ class Prefs(val sp: SharedPreferences) {
 
     // Keys
     val numberRow get() = b("number_row", false)
-    val longPressHints get() = b("long_press_hints", true)
+    /** Which symbols are printed on the keys: none, numbers (top row only, like Gboard) or all. */
+    val hintMode: String get() = s("hint_mode", "numbers")
     val keyPopup get() = b("key_popup", true)
     val longPressDelay get() = i("long_press_delay", 300)
     val emojiKey get() = b("emoji_key", true)
@@ -45,7 +46,7 @@ class Prefs(val sp: SharedPreferences) {
 
     // Appearance
     val theme: String get() = s("theme", "system") // system, light, dark, amoled, dynamic, custom
-    val accentColor: String get() = s("accent_color", "#1A73E8")
+    val accentColor: String get() = s("accent_color", "auto")
     val customBg: String get() = s("custom_bg", "#263238")
     val customKey: String get() = s("custom_key", "#37474F")
     val customText: String get() = s("custom_text", "#FFFFFF")
@@ -54,7 +55,17 @@ class Prefs(val sp: SharedPreferences) {
     val bgDim get() = i("bg_dim", 30)
     val fontScale get() = i("font_scale", 100)
     val boldKeys get() = b("bold_keys", false)
-    val cornerRadius get() = i("corner_radius", 6)
+    val cornerRadius get() = i("key_radius", 9)
+    val pillKeys get() = b("pill_keys", true)
+    val hintScale get() = i("hint_scale", 100)
+    var sideLeft: Int
+        get() = i("side_left", 0)
+        set(v) = sp.edit().putInt("side_left", v).apply()
+    var sideRight: Int
+        get() = i("side_right", 0)
+        set(v) = sp.edit().putInt("side_right", v).apply()
+    fun setBottomPadding(v: Int) = sp.edit().putInt("bottom_padding", v.coerceIn(0, 80)).apply()
+    fun setHeightExact(v: Int) = sp.edit().putInt("height_scale", v.coerceIn(60, 160)).apply()
     val heightScale get() = i("height_scale", 100)
     val bottomPadding get() = i("bottom_padding", 0)
     val keyGap get() = i("key_gap", 100)
@@ -64,7 +75,11 @@ class Prefs(val sp: SharedPreferences) {
     val soundVolume get() = i("sound_volume", 40)
     val vibration get() = b("vibration", true)
     val vibrationMs get() = i("vibration_ms", 12)
-    val vibrationStrength get() = i("vibration_strength", 60)
+    val hapticMode: String get() = s("haptic_mode", "custom") // custom, system
+    val hapticStrength get() = i("haptic_strength", 60)
+    val hapticRelease get() = b("haptic_release", false)
+    val hapticTicks get() = b("haptic_ticks", true)
+    val pressAnimation get() = b("press_animation", true)
 
     // Clipboard
     val clipEnabled get() = b("clip_enabled", true)

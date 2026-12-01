@@ -101,6 +101,13 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 }
                 .setNegativeButton("Cancelar", null).show()
         }
+        click("haptic_test") {
+            val h = Haptics(ctx, Prefs(ctx))
+            val v = listView
+            Toast.makeText(ctx, h.describe(), Toast.LENGTH_SHORT).show()
+            val seq = listOf(Haptics.Kind.KEY, Haptics.Kind.KEY, Haptics.Kind.KEY, Haptics.Kind.SPACE, Haptics.Kind.TICK, Haptics.Kind.TICK, Haptics.Kind.TICK, Haptics.Kind.DELETE, Haptics.Kind.ENTER, Haptics.Kind.LONG_PRESS)
+            seq.forEachIndexed { i, k -> v.postDelayed({ h.perform(v, k) }, 150L + i * 170L) }
+        }
         click("gemini_get_key") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
         click("gemini_test") {
             val p = Prefs(ctx)

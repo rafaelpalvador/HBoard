@@ -65,8 +65,9 @@ object Layouts {
         'z' to "*", 'x' to "\"", 'c' to "'", 'v' to ":", 'b' to ";", 'n' to "!", 'm' to "?",
     )
 
-    private fun letter(c: Char, hints: Boolean): Key {
+    private fun letter(c: Char, hintMode: String): Key {
         val sym = longPressSymbols[c]
+        val hints = hintMode == "all" || hintMode == "numbers" && sym != null && sym[0].isDigit()
         val pop = buildList {
             if (sym != null) add(sym)
             addAll(accentPopups[c] ?: emptyList())
@@ -108,7 +109,7 @@ object Layouts {
 
     /** mode: alpha, symbols, symbols2, numpad, phone. fieldKind: 0 normal, 1 email, 2 url */
     fun build(p: Prefs, mode: String, fieldKind: Int): KbLayout {
-        val hints = p.longPressHints
+        val hints = p.hintMode
         return when (mode) {
             "symbols" -> KbLayout(
                 "symbols", listOf(

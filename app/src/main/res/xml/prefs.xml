@@ -36,7 +36,7 @@
 
     <PreferenceCategory app:title="Teclas" app:iconSpaceReserved="false">
         <SwitchPreferenceCompat app:key="number_row" app:title="Linha de números" app:defaultValue="false" app:iconSpaceReserved="false" />
-        <SwitchPreferenceCompat app:key="long_press_hints" app:title="Mostrar símbolos nas teclas" app:summary="Pressione e segure para usar" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="hint_mode" app:title="Símbolos nas teclas" app:entries="@array/hint_entries" app:entryValues="@array/hint_values" app:defaultValue="numbers" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="key_popup" app:title="Ampliar tecla ao tocar" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="emoji_key" app:title="Tecla de emoji" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="globe_key" app:title="Tecla de idioma" app:defaultValue="true" app:iconSpaceReserved="false" />
@@ -48,7 +48,9 @@
 
     <PreferenceCategory app:title="Aparência" app:iconSpaceReserved="false">
         <ListPreference app:key="theme" app:title="Tema" app:entries="@array/theme_entries" app:entryValues="@array/theme_values" app:defaultValue="system" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
-        <ListPreference app:key="accent_color" app:title="Cor de destaque" app:entries="@array/accent_entries" app:entryValues="@array/accent_values" app:defaultValue="#1A73E8" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="accent_color" app:title="Cor de destaque" app:entries="@array/accent_entries" app:entryValues="@array/accent_values" app:defaultValue="auto" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="pill_keys" app:title="Enter e ?123 arredondados" app:summary="Formato de pílula, como no Gboard" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="press_animation" app:title="Animação ao tocar" app:summary="Tecla afunda, balão aparece e some suavemente" app:defaultValue="true" app:iconSpaceReserved="false" />
         <EditTextPreference app:key="custom_bg" app:title="Cor de fundo (personalizado)" app:defaultValue="#263238" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <EditTextPreference app:key="custom_key" app:title="Cor das teclas (personalizado)" app:defaultValue="#37474F" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <EditTextPreference app:key="custom_text" app:title="Cor do texto (personalizado)" app:defaultValue="#FFFFFF" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
@@ -57,20 +59,31 @@
         <SeekBarPreference app:key="bg_dim" app:title="Escurecer imagem (%)" app:min="0" android:max="80" app:defaultValue="30" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="key_borders" app:title="Bordas das teclas" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="key_alpha" app:title="Opacidade das teclas (%)" app:min="0" android:max="100" app:defaultValue="100" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
-        <SeekBarPreference app:key="corner_radius" app:title="Arredondamento das teclas" app:min="0" android:max="24" app:defaultValue="6" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="key_radius" app:title="Arredondamento das teclas" app:min="0" android:max="30" app:defaultValue="9" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="key_gap" app:title="Espaço entre teclas (%)" app:min="0" android:max="200" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="10" app:iconSpaceReserved="false" />
-        <SeekBarPreference app:key="font_scale" app:title="Tamanho da fonte (%)" app:min="70" android:max="150" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="font_scale" app:title="Tamanho das letras (%)" app:min="70" android:max="150" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="hint_scale" app:title="Tamanho dos números/símbolos (%)" app:min="60" android:max="160" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="bold_keys" app:title="Letras em negrito" app:defaultValue="false" app:iconSpaceReserved="false" />
-        <SeekBarPreference app:key="height_scale" app:title="Altura do teclado (%)" app:min="60" android:max="160" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
-        <SeekBarPreference app:key="bottom_padding" app:title="Espaço abaixo do teclado (dp)" app:min="0" android:max="60" app:defaultValue="0" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Tamanho e posição" app:iconSpaceReserved="false">
+        <Preference app:key="resize_hint" app:title="Ajuste visual" app:summary="No teclado, toque em ⤢ (Modos) → Redimensionar e arraste as bordas" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="height_scale" app:title="Altura do teclado (%)" app:min="60" android:max="160" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="1" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="side_left" app:title="Margem esquerda (dp)" app:min="0" android:max="140" app:defaultValue="0" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="side_right" app:title="Margem direita (dp)" app:min="0" android:max="140" app:defaultValue="0" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="bottom_padding" app:title="Espaço abaixo do teclado (dp)" app:min="0" android:max="80" app:defaultValue="0" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Som e vibração" app:iconSpaceReserved="false">
         <SwitchPreferenceCompat app:key="sound" app:title="Som ao tocar" app:defaultValue="false" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="sound_volume" app:title="Volume do som (%)" app:min="5" android:max="100" app:defaultValue="40" app:showSeekBarValue="true" app:dependency="sound" app:iconSpaceReserved="false" />
-        <SwitchPreferenceCompat app:key="vibration" app:title="Vibrar ao tocar" app:defaultValue="true" app:iconSpaceReserved="false" />
-        <SeekBarPreference app:key="vibration_ms" app:title="Duração da vibração (ms)" app:min="1" android:max="60" app:defaultValue="12" app:showSeekBarValue="true" app:dependency="vibration" app:iconSpaceReserved="false" />
-        <SeekBarPreference app:key="vibration_strength" app:title="Intensidade da vibração (%)" app:min="5" android:max="100" app:defaultValue="60" app:showSeekBarValue="true" app:dependency="vibration" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="vibration" app:title="Vibração (háptico)" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="haptic_mode" app:title="Tipo de vibração" app:entries="@array/haptic_entries" app:entryValues="@array/haptic_values" app:defaultValue="custom" app:useSimpleSummaryProvider="true" app:dependency="vibration" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="haptic_strength" app:title="Intensidade (%)" app:min="5" android:max="100" app:defaultValue="60" app:showSeekBarValue="true" app:seekBarIncrement="5" app:dependency="vibration" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="haptic_ticks" app:title="Microvibrações em gestos" app:summary="Ao mover o cursor, apagar deslizando, escolher acentos e redimensionar" app:defaultValue="true" app:dependency="vibration" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="haptic_release" app:title="Vibrar também ao soltar" app:summary="Sensação de tecla física (clique ao apertar e ao soltar)" app:defaultValue="false" app:dependency="vibration" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="vibration_ms" app:title="Duração em aparelhos antigos (ms)" app:summary="Só usado quando o motor não suporta vibração de precisão" app:min="3" android:max="40" app:defaultValue="12" app:showSeekBarValue="true" app:dependency="vibration" app:iconSpaceReserved="false" />
+        <Preference app:key="haptic_test" app:title="Testar vibração" app:dependency="vibration" app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Área de transferência" app:iconSpaceReserved="false">

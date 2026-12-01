@@ -37,6 +37,17 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
     }
 
     var listener: Listener? = null
+    var haptics: Haptics? = null
+
+    private fun hapticFor(k: Key) = when {
+        k.kind == KeyKind.SPACE -> Haptics.Kind.SPACE
+        k.kind == KeyKind.ENTER -> Haptics.Kind.ENTER
+        k.code == Codes.DELETE -> Haptics.Kind.DELETE
+        k.kind == KeyKind.FUNCTION -> Haptics.Kind.FUNCTION
+        else -> Haptics.Kind.KEY
+    }
+
+    private fun haptic(kind: Haptics.Kind) = haptics?.perform(this, kind)
     var theme: KbTheme = KbTheme.from(context, prefs)
         set(v) { field = v; invalidate() }
     var layout: KbLayout? = null
@@ -71,7 +82,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
     // ---------------- geometry ----------------
     fun keyboardHeightPx(): Int {
         val l = layout ?: return (220 * dp).toInt()
-        val base = 52f * dp * prefs.heightScale / 100f
+        val base = 57f * dp * prefs.heightScale / 100f
         val isNum = l.id == "numpad" || l.id == "phone"
         return (l.rows.sumOf { (it.heightFactor * base * (if (isNum) 1.05f else 1f)).toDouble() } + 6 * dp + prefs.bottomPadding * dp).toInt()
     }
@@ -103,73 +114,106 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
     // ---------------- drawing ----------------
     private fun icon(res: Int): Drawable = iconCache.getOrPut(res) { ContextCompat.getDrawable(context, res)!!.mutate() }
 
+    // ---- press / release animation state ----
+    private val releasedAt = HashMap<Key, Long>()
+    private var fadingPreview: Key? = null
+    private var fadingPreviewAt = 0L
+    private val RELEASE_FADE = 150L
+    private val PREVIEW_FADE = 90L
+
+    private fun isPill(k: Key) = prefs.pillKeys && (k.kind == KeyKind.ENTER || k.code == Codes.SYMBOLS || k.code == Codes.ALPHA) &&
+        layout?.id != "numpad" && layout?.id != "phone"
+
     override fun onDraw(canvas: Canvas) {
         val t = theme
         val l = layout ?: return
         // The background (color or image) is painted by the parent container so the strip matches.
+        val now = SystemClock.uptimeMillis()
+        var animating = false
 
-        val gx = 3f * dp * prefs.keyGap / 100f
-        val gy = 4.5f * dp * prefs.keyGap / 100f
+        val gx = 4.5f * dp * prefs.keyGap / 100f
+        val gy = 7f * dp * prefs.keyGap / 100f
         val radius = prefs.cornerRadius * dp
         val fontScale = prefs.fontScale / 100f
-        val tf = if (prefs.boldKeys) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        textPaint.typeface = tf
+        textPaint.typeface = if (prefs.boldKeys) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         val upper = shiftState != 0
+        val animate = prefs.pressAnimation
 
         for (k in l.allKeys) {
-            val pressed = pointers.values.any { it.key === k && it.mode != Mode.GESTURE }
+            val held = pointers.values.any { it.key === k && it.mode != Mode.GESTURE && it.mode != Mode.CONSUMED || it.key === k && it.mode == Mode.POPUP }
+            // 1 while held, fading to 0 after release.
+            var press = if (held) 1f else 0f
+            if (!held && animate) {
+                val r = releasedAt[k]
+                if (r != null) {
+                    val f = 1f - (now - r).toFloat() / RELEASE_FADE
+                    if (f > 0f) { press = f; animating = true } else releasedAt.remove(k)
+                }
+            }
             rect.set(k.x + gx / 2, k.y + gy / 2, k.x + k.w - gx / 2, k.y + k.h - gy / 2)
+            // Pressed keys sink slightly (very subtle, like a physical key).
+            if (press > 0f && animate) {
+                val inset = 1.2f * dp * press
+                rect.inset(inset, inset)
+            }
             val special = k.kind == KeyKind.FUNCTION
             val isEnter = k.kind == KeyKind.ENTER
-            val bg = when {
+            val base = when {
                 isEnter -> t.accent
-                pressed -> t.keyPressed
                 special -> t.keySpecial
                 else -> t.key
             }
-            val drawBg = t.borders || pressed || isEnter
+            val pressedColor = if (isEnter) KbTheme.shade(t.accent, if (t.isDark) 0.25f else -0.18f) else t.keyPressed
+            val r = if (isPill(k)) rect.height() / 2f else radius
+            val drawBg = t.borders || isEnter || press > 0f
             if (drawBg) {
-                keyPaint.color = if (pressed && isEnter) KbTheme.shade(t.accent, -0.15f) else bg
-                if (isEnter && !t.borders) {
-                    val r = min(rect.width(), rect.height()) / 2f * 0.95f
-                    canvas.drawCircle(rect.centerX(), rect.centerY(), r, keyPaint)
-                } else {
-                    if (t.borders && !t.isDark && !pressed) {
-                        shadowPaint.color = android.graphics.Color.argb(40, 0, 0, 0)
-                        canvas.drawRoundRect(rect.left, rect.top + 1.2f * dp, rect.right, rect.bottom + 1.2f * dp, radius, radius, shadowPaint)
-                    }
-                    canvas.drawRoundRect(rect, radius, radius, keyPaint)
+                if (t.borders && !t.isDark && !isEnter) {
+                    shadowPaint.color = android.graphics.Color.argb(38, 0, 0, 0)
+                    canvas.drawRoundRect(rect.left, rect.top + 1.2f * dp, rect.right, rect.bottom + 1.2f * dp, r, r, shadowPaint)
+                }
+                if (t.borders || isEnter) { keyPaint.color = base; canvas.drawRoundRect(rect, r, r, keyPaint) }
+                if (press > 0f) {
+                    keyPaint.color = pressedColor
+                    keyPaint.alpha = (255 * press).toInt()
+                    canvas.drawRoundRect(rect, r, r, keyPaint)
+                    keyPaint.alpha = 255
                 }
             }
             val fg = if (isEnter) t.onAccent else t.text
+            val iconFrac = 0.44f
             when (k.code) {
-                Codes.SHIFT -> drawIcon(canvas, when (shiftState) { 2 -> R.drawable.ic_shift_lock; 1 -> R.drawable.ic_shift_on; else -> R.drawable.ic_shift }, rect, fg, 0.42f)
-                Codes.DELETE -> drawIcon(canvas, R.drawable.ic_backspace, rect, fg, 0.42f)
-                Codes.ENTER -> if (enterLabel != null) drawLabel(canvas, enterLabel!!, rect, fg, 15f * fontScale) else drawIcon(canvas, enterIcon, rect, fg, 0.42f)
-                Codes.EMOJI -> drawIcon(canvas, R.drawable.ic_emoji, rect, fg, 0.42f)
-                Codes.GLOBE -> drawIcon(canvas, R.drawable.ic_globe, rect, fg, 0.42f)
+                Codes.SHIFT -> drawIcon(canvas, when (shiftState) { 2 -> R.drawable.ic_shift_lock; 1 -> R.drawable.ic_shift_on; else -> R.drawable.ic_shift }, rect, if (shiftState == 2) t.accent else fg, iconFrac)
+                Codes.DELETE -> drawIcon(canvas, R.drawable.ic_backspace, rect, fg, iconFrac)
+                Codes.ENTER -> if (enterLabel != null) drawLabel(canvas, enterLabel!!, rect, fg, 15f * fontScale) else drawIcon(canvas, enterIcon, rect, fg, iconFrac)
+                Codes.EMOJI -> drawIcon(canvas, R.drawable.ic_emoji, rect, fg, iconFrac)
+                Codes.GLOBE -> drawIcon(canvas, R.drawable.ic_globe, rect, fg, iconFrac)
                 Codes.SPACE -> if (spaceLabel.isNotEmpty()) {
-                    textPaint.color = t.hint; textPaint.textSize = 12f * sp * fontScale
+                    textPaint.color = t.hint; textPaint.textSize = 13f * sp * fontScale
                     canvas.drawText(spaceLabel, rect.centerX(), rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
                 }
                 else -> {
                     val lbl = if (k.isLetter && upper) k.label.uppercase() else k.label
+                    val isNum = layout?.id == "numpad" || layout?.id == "phone"
                     val size = when {
-                        k.kind == KeyKind.FUNCTION -> 14.5f
-                        k.isLetter -> 23f
+                        k.kind == KeyKind.FUNCTION -> 15f
+                        k.isLetter -> 25f
                         lbl.length > 2 -> 15f
-                        layout?.id == "numpad" || layout?.id == "phone" -> 24f
-                        else -> 21f
+                        isNum -> 26f
+                        else -> 22f
                     } * fontScale
-                    if (k.hint != null && (layout?.id == "phone")) {
-                        drawLabel(canvas, lbl, RectF(rect.left, rect.top, rect.right, rect.bottom - rect.height() * 0.18f), fg, size)
+                    // Never let the label overflow small keys.
+                    val maxSize = rect.height() * 0.52f / sp
+                    val finalSize = minOf(size, maxSize)
+                    if (k.hint != null && layout?.id == "phone") {
+                        drawLabel(canvas, lbl, RectF(rect.left, rect.top, rect.right, rect.bottom - rect.height() * 0.18f), fg, finalSize)
                         hintPaint.color = t.hint; hintPaint.textSize = 9.5f * sp * fontScale
                         canvas.drawText(k.hint, rect.centerX(), rect.bottom - rect.height() * 0.14f, hintPaint)
                     } else {
-                        drawLabel(canvas, lbl, rect, fg, size)
+                        drawLabel(canvas, lbl, rect, fg, finalSize)
                         if (k.hint != null && k.isLetter) {
-                            hintPaint.color = t.hint; hintPaint.textSize = 10f * sp * fontScale
-                            canvas.drawText(k.hint, rect.right - 7f * dp, rect.top + 13f * dp, hintPaint)
+                            hintPaint.color = t.hint
+                            hintPaint.textSize = 11f * sp * prefs.hintScale / 100f
+                            canvas.drawText(k.hint, rect.right - 7.5f * dp, rect.top + 4f * dp - hintPaint.ascent(), hintPaint)
                         }
                     }
                 }
@@ -181,8 +225,14 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         // Key preview bubbles and long-press popups are drawn last so they float above everything.
         for (p in pointers.values) {
             if (p.mode == Mode.POPUP) drawPopup(canvas, p)
-            else if (p.mode == Mode.NORMAL && p.showPreview) drawPreview(canvas, p.key!!)
+            else if (p.mode == Mode.NORMAL && p.showPreview) { drawPreview(canvas, p.key!!, now - p.downTime, 1f); animating = animating || now - p.downTime < 80 }
         }
+        val fp = fadingPreview
+        if (fp != null) {
+            val f = 1f - (now - fadingPreviewAt).toFloat() / PREVIEW_FADE
+            if (f > 0f && pointers.values.none { it.key === fp && it.showPreview }) { drawPreview(canvas, fp, 1000, f); animating = true } else fadingPreview = null
+        }
+        if (animating) postInvalidateOnAnimation()
     }
 
     private fun drawLabel(c: Canvas, s: String, r: RectF, color: Int, sizeSp: Float) {
@@ -195,26 +245,36 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
     private fun drawIcon(c: Canvas, res: Int, r: RectF, color: Int, frac: Float) {
         val d = icon(res)
-        val s = (min(r.height(), r.width()) * frac).toInt().coerceAtLeast((18 * dp).toInt()).coerceAtMost((26 * dp).toInt())
+        val s = (min(r.height(), r.width()) * frac).toInt().coerceAtLeast((18 * dp).toInt()).coerceAtMost((28 * dp).toInt())
         val l = (r.centerX() - s / 2).toInt(); val tp = (r.centerY() - s / 2).toInt()
         d.setBounds(l, tp, l + s, tp + s)
         d.setTint(color)
         d.draw(c)
     }
 
-    private fun drawPreview(c: Canvas, k: Key) {
+    private val previewRect = RectF()
+
+    /** Gboard-style magnified key bubble. [age] drives a quick pop-in, [alpha] the fade-out. */
+    private fun drawPreview(c: Canvas, k: Key, age: Long, alpha: Float) {
         if (!prefs.keyPopup || k.kind != KeyKind.LETTER && k.kind != KeyKind.CHAR) return
         val t = theme
-        val w = k.w * 1.05f; val h = k.h * 1.25f
-        val left = (k.cx - w / 2).coerceIn(0f, width - w)
-        val bottom = k.y + 2 * dp
-        rect.set(left, bottom - h, left + w, bottom)
-        shadowPaint.color = android.graphics.Color.argb(60, 0, 0, 0)
-        c.drawRoundRect(rect.left, rect.top + 2 * dp, rect.right, rect.bottom + 2 * dp, 10 * dp, 10 * dp, shadowPaint)
-        keyPaint.color = t.popup
-        c.drawRoundRect(rect, 10 * dp, 10 * dp, keyPaint)
+        val grow = if (prefs.pressAnimation) (0.82f + 0.18f * (age / 70f).coerceIn(0f, 1f)) else 1f
+        val w = max(k.w * 1.12f, 46 * dp) * grow
+        val h = k.h * 1.32f * grow
+        val left = (k.cx - w / 2).coerceIn(0f, max(0f, width - w))
+        val bottom = k.y + 4 * dp
+        previewRect.set(left, bottom - h, left + w, bottom)
+        val a = (255 * alpha).toInt()
+        shadowPaint.color = android.graphics.Color.argb((70 * alpha).toInt(), 0, 0, 0)
+        c.drawRoundRect(previewRect.left, previewRect.top + 3 * dp, previewRect.right, previewRect.bottom + 3 * dp, 14 * dp, 14 * dp, shadowPaint)
+        keyPaint.color = t.popup; keyPaint.alpha = a
+        c.drawRoundRect(previewRect, 14 * dp, 14 * dp, keyPaint)
+        keyPaint.alpha = 255
         val lbl = if (k.isLetter && shiftState != 0) k.label.uppercase() else k.label
-        drawLabel(c, lbl, rect, t.popupText, 28f * prefs.fontScale / 100f)
+        val tr = RectF(previewRect.left, previewRect.top, previewRect.right, previewRect.top + previewRect.height() * 0.8f)
+        textPaint.alpha = a
+        drawLabel(c, lbl, tr, t.popupText, 32f * prefs.fontScale / 100f * grow)
+        textPaint.alpha = 255
     }
 
     private fun popupGeometry(p: Ptr): Pair<RectF, Float> {
@@ -290,6 +350,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         var longPress: Runnable? = null
         var repeat: Runnable? = null
         var repeatCount = 0
+        var downTime = 0L
     }
 
     private val pointers = LinkedHashMap<Int, Ptr>()
@@ -320,7 +381,11 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 p.downX = e.getX(idx); p.downY = e.getY(idx); p.x = p.downX; p.y = p.downY
                 p.key = hitTest(p.downX, p.downY, p)
                 val k = p.key ?: return true
+                p.downTime = SystemClock.uptimeMillis()
+                // Haptic first: it is the most latency-sensitive feedback.
+                haptic(hapticFor(k))
                 pointers[p.id] = p
+                releasedAt.remove(k)
                 listener?.onKeyDownFeedback(k)
                 p.showPreview = k.kind == KeyKind.LETTER || k.kind == KeyKind.CHAR
                 if (k.code == Codes.SHIFT) handleShiftDown()
@@ -339,6 +404,11 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val p = pointers.remove(e.getPointerId(idx)) ?: return true
                 p.x = e.getX(idx); p.y = e.getY(idx)
+                p.key?.let { k ->
+                    releasedAt[k] = SystemClock.uptimeMillis()
+                    if (p.showPreview && p.mode == Mode.NORMAL) { fadingPreview = k; fadingPreviewAt = SystemClock.uptimeMillis() }
+                    if (p.mode == Mode.NORMAL || p.mode == Mode.CONSUMED) haptic(Haptics.Kind.RELEASE)
+                }
                 onUp(p)
                 invalidate()
             }
@@ -364,6 +434,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 val dist = hypot(dx, dy)
                 if (k.isLetter && gestureEnabled && prefs.swipeTyping && pointers.size == 1 && layout?.id == "alpha" && dist > keyUnitW * 0.5f) {
                     p.mode = Mode.GESTURE; p.showPreview = false; cancelTimers(p)
+                    haptic(Haptics.Kind.GESTURE)
                     listener?.onGestureStart()
                     trail.clear()
                     val t0 = SystemClock.uptimeMillis()
@@ -395,16 +466,16 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 val col = ((p.x - r.left) / cellW).toInt().coerceIn(0, cols - 1)
                 val row = ((p.y - r.top) / cellH).toInt().coerceIn(0, (p.popupItems.size - 1) / cols)
                 val sel = (row * cols + col).coerceIn(0, p.popupItems.size - 1)
-                if (sel != p.popupSel) { p.popupSel = sel; invalidate() }
+                if (sel != p.popupSel) { p.popupSel = sel; haptic(Haptics.Kind.TICK); invalidate() }
             }
             Mode.SPACE_CURSOR -> {
                 val step = keyUnitW * 0.42f
                 val steps = ((p.x - p.cursorAccum) / step).toInt()
-                if (steps != 0) { listener?.onCursorMove(steps); p.cursorAccum += steps * step }
+                if (steps != 0) { listener?.onCursorMove(steps); p.cursorAccum += steps * step; haptic(Haptics.Kind.TICK) }
             }
             Mode.DELETE_SWIPE -> {
                 val words = ((-dx - keyUnitW * 0.3f) / (keyUnitW * 0.9f)).toInt().coerceAtLeast(0)
-                if (words != p.deleteWords) { p.deleteWords = words; listener?.onDeleteSwipe(words, false) }
+                if (words != p.deleteWords) { p.deleteWords = words; haptic(Haptics.Kind.TICK); listener?.onDeleteSwipe(words, false) }
             }
             Mode.GESTURE -> { addGesturePoint(p); invalidate() }
             Mode.CONSUMED -> {}
@@ -460,12 +531,12 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 k.popup.isNotEmpty() -> {
                     p.mode = Mode.POPUP; p.showPreview = false
                     p.popupItems = k.popup; p.popupSel = 0
-                    listener?.onKeyDownFeedback(k)
+                    haptic(Haptics.Kind.LONG_PRESS)
                     invalidate()
                 }
                 k.kind == KeyKind.FUNCTION || k.kind == KeyKind.SPACE || k.kind == KeyKind.ENTER -> {
                     val code = if (k.kind == KeyKind.SPACE) Codes.SPACE else k.code
-                    if (k.code != Codes.SHIFT && listener?.onLongPressFunction(code) == true) { p.mode = Mode.CONSUMED; invalidate() }
+                    if (k.code != Codes.SHIFT && listener?.onLongPressFunction(code) == true) { haptic(Haptics.Kind.LONG_PRESS); p.mode = Mode.CONSUMED; invalidate() }
                 }
             }
         }
@@ -478,6 +549,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
             override fun run() {
                 if (!pointers.containsKey(p.id) || p.mode != Mode.NORMAL) return
                 p.repeatCount++
+                haptic(Haptics.Kind.TICK)
                 listener?.onFunction(if (p.repeatCount > 22) Codes.DELETE * 100 else Codes.DELETE)
                 handler.postDelayed(this, if (p.repeatCount > 22) 110L else if (p.repeatCount > 8) 35L else 55L)
             }

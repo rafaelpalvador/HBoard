@@ -51,6 +51,17 @@ Resultados dos testes automáticos (`PrecisionTest`), com toques simulados com e
 - Modo uma mão (esquerda/direita) e teclado flutuante arrastável
 - Barra de ferramentas recolhível e personalizável
 
+**Toque e vibração**
+- Vibração de precisão: em aparelhos com motor háptico moderno (Pixel, Galaxy S e a maioria dos topo de linha recentes), usa os "cliques" curtos do Android em vez de um zumbido
+- Cada ação tem a sua sensação: letra, espaço, apagar, Enter, pressão longa, e microvibrações ao mover o cursor, apagar deslizando ou escolher acentos
+- Vibração disparada no instante do toque, com intensidade ajustável e opção de "clique ao soltar"
+- Modo "Padrão do sistema" para quem prefere a vibração calibrada pela fabricante
+- Tecla que "afunda" ao tocar e volta suavemente; balão ampliado com animação
+
+**Tamanho e posição**
+- Modo **Redimensionar** (botão ⤢ → Redimensionar): arraste a borda de cima (altura), de baixo (espaço inferior), as laterais (largura) ou o meio (posição)
+- Ajustes finos nas configurações: altura, margens, tamanho das letras e dos números, arredondamento e espaço entre teclas
+
 **Área de transferência (estilo Samsung)**
 - Histórico automático de textos e **imagens** copiados
 - Cartões em grade; toque para colar

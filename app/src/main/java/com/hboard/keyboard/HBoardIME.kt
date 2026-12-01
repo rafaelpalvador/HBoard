@@ -20,9 +20,6 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -59,6 +56,8 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     private lateinit var suggester: Suggester
     private lateinit var swipe: SwipeDecoder
     private lateinit var clips: ClipboardRepo
+    private lateinit var haptics: Haptics
+    private var resizeOverlay: ResizeOverlay? = null
     private var theme: KbTheme? = null
 
     // Views
@@ -137,6 +136,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         suggester = Suggester(this, user)
         swipe = SwipeDecoder(suggester, user)
         clips = ClipboardRepo.get(this)
+        haptics = Haptics(this, prefs)
         suggester.loadAsync(prefs.languages) { root?.post { updateSuggestions() } }
         Thread { EmojiData.load(this) }.start()
         prefs.sp.registerOnSharedPreferenceChangeListener(prefListener)
@@ -171,7 +171,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     @SuppressLint("ClickableViewAccessibility")
     private fun buildViews(): View {
         val t = KbTheme.from(this, prefs); theme = t
-        kv = KeyboardView(this, prefs).also { it.listener = this; it.theme = t }
+        kv = KeyboardView(this, prefs).also { it.listener = this; it.theme = t; it.haptics = haptics }
         strip = SuggestionStrip(this).also { it.listener = this; it.theme = t }
 
         val container = LinearLayout(this).apply {
@@ -286,10 +286,12 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             }
             else -> {
                 r.addView(container, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+                container.setPadding(dpi(prefs.sideLeft), 0, dpi(prefs.sideRight), 0)
                 applyNavInsets(container)
             }
         }
         if (mode != "float") floatingView = null
+        resizeOverlay = null
         panel = Panel.KEYBOARD
         internal = null
         refreshTopBar()
@@ -339,12 +341,20 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
 
     private fun buildToolbar(t: KbTheme): View {
         val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(2), 0, dpi(2), 0) }
         for (tool in prefs.toolbarOrder) {
             val ic = Prefs.TOOL_ICONS[tool] ?: continue
-            val b = iconButton(this, ic, if (tool == "gemini") t.accent else t.text, 46, 12) { onTool(tool) }
+            val b = iconButton(this, ic, if (tool == "gemini") t.accent else t.text, 46, 11) { v -> haptics.perform(v, Haptics.Kind.FUNCTION); onTool(tool) }
+            if (tool == "voice") {
+                // Microphone in a filled circle, like Gboard.
+                voiceButton = b
+                b.background = roundRect(t.keySpecial.let { if (android.graphics.Color.alpha(it) < 80) t.key else it }, dp(19f))
+                val holder = FrameLayout(this)
+                holder.addView(b, FrameLayout.LayoutParams(dpi(38), dpi(38), Gravity.CENTER).also { b.setPadding(dpi(9), dpi(9), dpi(9), dpi(9)) })
+                row.addView(holder, LinearLayout.LayoutParams(0, dpi(46), 1f))
+                continue
+            }
             row.addView(b, LinearLayout.LayoutParams(0, dpi(46), 1f).apply { width = 0 })
-            if (tool == "voice") voiceButton = b
         }
         hs.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Give each tool a fair share of the width but never narrower than 46dp.
@@ -399,9 +409,44 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
                 onCopy = { s -> clips.addText(s); (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("HBoard", s)); clips.ignoreNext = s },
                 onClose = { showPanel(Panel.KEYBOARD) }, onCustomPrompt = { startGeminiPrompt() }, onOpenSettings = { openSettings() }).also { geminiPanel = it })
             Panel.TEXTEDIT -> { editSelecting = false; c.addView(TextEditPanel(this, t, h, this) { showPanel(Panel.KEYBOARD) }) }
-            Panel.MODES -> c.addView(ModesPanel(this, t, h, prefs, onChanged = { rebuild(); showPanel(Panel.MODES) }, onClose = { showPanel(Panel.KEYBOARD) }))
+            Panel.MODES -> c.addView(ModesPanel(this, t, h, prefs, onChanged = { rebuild(); showPanel(Panel.MODES) }, onClose = { showPanel(Panel.KEYBOARD) },
+                onResize = { startResize() }))
         }
         refreshTopBar()
+    }
+
+    /** Interactive resize: an overlay with draggable edges on top of the live keyboard. */
+    private fun startResize() {
+        if (prefs.handMode != "normal") { prefs.handMode = "normal"; rebuild() }
+        showPanel(Panel.KEYBOARD)
+        val r = root ?: return
+        val c = kbContainer ?: return
+        val t = theme ?: return
+        val ov = ResizeOverlay(this, t, prefs, haptics,
+            pxPerPercent = { ((kv.keyboardHeightPx() - dp(6f) - prefs.bottomPadding * dp(1f)) / prefs.heightScale).coerceAtLeast(0.5f) },
+            onChange = {
+                c.setPadding(dpi(prefs.sideLeft), 0, dpi(prefs.sideRight), c.paddingBottom)
+                kv.requestLayout()
+            },
+            onDone = { endResize() })
+        val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, c.height.coerceAtLeast(1), Gravity.BOTTOM)
+        r.addView(ov, lp)
+        resizeOverlay = ov
+        c.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, tp: Int, rt: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                val o = resizeOverlay ?: run { v.removeOnLayoutChangeListener(this); return }
+                val want = v.height - v.paddingBottom
+                if (o.layoutParams.height != want) { o.layoutParams = (o.layoutParams as FrameLayout.LayoutParams).also { it.height = want; it.bottomMargin = v.paddingBottom }; o.requestLayout() }
+                o.invalidate()
+            }
+        })
+        c.requestLayout()
+    }
+
+    private fun endResize() {
+        resizeOverlay?.let { root?.removeView(it) }
+        resizeOverlay = null
+        viewsDirty = false
     }
 
     private fun refreshTopBar() {
@@ -579,7 +624,6 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     // KeyboardView.Listener
     // =====================================================================
     override fun onKeyDownFeedback(key: Key) {
-        if (prefs.vibration) vibrate()
         if (prefs.sound) {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val fx = when (key.code) {
@@ -590,15 +634,6 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             }
             am.playSoundEffect(fx, prefs.soundVolume / 100f)
         }
-    }
-
-    private var vibrator: Vibrator? = null
-    private fun vibrate() {
-        val v = vibrator ?: (if (Build.VERSION.SDK_INT >= 31) (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-        else @Suppress("DEPRECATION") getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).also { vibrator = it }
-        if (!v.hasVibrator()) return
-        val amp = (prefs.vibrationStrength * 255 / 100).coerceIn(1, 255)
-        try { v.vibrate(VibrationEffect.createOneShot(prefs.vibrationMs.toLong().coerceAtLeast(1), if (v.hasAmplitudeControl()) amp else VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
     }
 
     override fun currentCharWeights(): Map<Char, Float>? {
@@ -713,7 +748,6 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         markOwnEdit()
         ic.setSelection(target, target)
         selStart = target; selEnd = target
-        if (prefs.vibration) vibrate()
         updateSuggestions()
     }
 
@@ -743,7 +777,6 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             n++
         }
         ic.setSelection((anchor - (text.length - i)).coerceAtLeast(0), anchor)
-        if (prefs.vibration) vibrate()
     }
 
     override fun onGestureStart() {
@@ -1025,6 +1058,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
 
     override fun onSuggestionPicked(index: Int, word: String) {
         val ic = currentInputConnection ?: return
+        haptics.perform(strip, Haptics.Kind.KEY)
         val kind = slotKinds.getOrElse(index) { 0 }
         if (kind == 2) {
             val c = clipChip; clipChip = null

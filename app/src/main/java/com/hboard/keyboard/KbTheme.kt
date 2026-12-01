@@ -58,14 +58,16 @@ data class KbTheme(
 
         fun from(ctx: Context, p: Prefs): KbTheme {
             val nightSystem = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            val accent = parse(p.accentColor, 0xFF1A73E8.toInt())
             var mode = p.theme
             if (mode == "system") mode = if (nightSystem) "dark" else "light"
+            val darkish = mode == "dark" || mode == "amoled" || (mode == "dynamic" && nightSystem) ||
+                (mode == "custom" && lum(parse(p.customBg, 0xFF263238.toInt())) < 0.5)
+            val accent = if (p.accentColor == "auto") autoAccent(ctx, darkish) else parse(p.accentColor, 0xFF1A73E8.toInt())
 
             var bg: Int; var key: Int; var special: Int; var text: Int
             when (mode) {
-                "dark" -> { bg = 0xFF202124.toInt(); key = 0xFF3C4043.toInt(); special = 0xFF2D2F33.toInt(); text = 0xFFE8EAED.toInt() }
-                "amoled" -> { bg = Color.BLACK; key = 0xFF161616.toInt(); special = 0xFF0C0C0C.toInt(); text = 0xFFF1F3F4.toInt() }
+                "dark" -> { bg = 0xFF111111.toInt(); key = 0xFF2C2C2C.toInt(); special = 0xFF232323.toInt(); text = 0xFFF1F1F1.toInt() }
+                "amoled" -> { bg = Color.BLACK; key = 0xFF1A1A1A.toInt(); special = 0xFF121212.toInt(); text = 0xFFF1F3F4.toInt() }
                 "dynamic" -> {
                     if (Build.VERSION.SDK_INT >= 31) {
                         val r = ctx.resources
@@ -91,9 +93,17 @@ data class KbTheme(
                     text = parse(p.customText, Color.WHITE)
                     special = shade(key, if (lum(key) > 0.5) -0.12f else -0.18f)
                 }
-                else -> { bg = 0xFFE8EAED.toInt(); key = Color.WHITE; special = 0xFFCDD1D7.toInt(); text = 0xFF202124.toInt() }
+                else -> { bg = 0xFFECEEF1.toInt(); key = Color.WHITE; special = 0xFFD5D9DF.toInt(); text = 0xFF1F1F1F.toInt() }
             }
             return build(ctx, p, bg, key, special, text, accent)
+        }
+
+        /** Material You accent when available (like Gboard), otherwise a teal/blue that suits the theme. */
+        private fun autoAccent(ctx: Context, dark: Boolean): Int {
+            if (Build.VERSION.SDK_INT >= 31) {
+                return ctx.resources.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600, null)
+            }
+            return if (dark) 0xFF8AD4CE.toInt() else 0xFF1A73E8.toInt()
         }
 
         private fun build(ctx: Context, p: Prefs, bg: Int, key0: Int, special0: Int, text: Int, accent: Int): KbTheme {

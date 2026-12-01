@@ -113,7 +113,7 @@ class TextEditPanel(ctx: Context, private val t: KbTheme, panelHeight: Int, priv
 @SuppressLint("ViewConstructor")
 class ModesPanel(
     ctx: Context, private val t: KbTheme, panelHeight: Int, private val prefs: Prefs,
-    private val onChanged: () -> Unit, private val onClose: () -> Unit,
+    private val onChanged: () -> Unit, private val onClose: () -> Unit, private val onResize: () -> Unit,
 ) : LinearLayout(ctx) {
     init {
         orientation = VERTICAL
@@ -150,7 +150,7 @@ class ModesPanel(
         r3.cell(panelButton(ctx, t, "Altura −", null, repeat = true) { prefs.setHeightScale(prefs.heightScale - 5); onChanged() })
         r3.cell(TextView(ctx).apply { text = "${prefs.heightScale}%"; setTextColor(t.text); gravity = Gravity.CENTER; textSize = 15f }, 0.6f)
         r3.cell(panelButton(ctx, t, "Altura +", null, repeat = true) { prefs.setHeightScale(prefs.heightScale + 5); onChanged() })
-        r3.cell(panelButton(ctx, t, "Padrão", null) { prefs.setHeightScale(100); prefs.handMode = "normal"; onChanged() })
+        r3.cell(panelButton(ctx, t, "Redimensionar", R.drawable.ic_modes, true) { onResize() }, 1.4f)
         addView(r3, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         val r4 = row(ctx)
