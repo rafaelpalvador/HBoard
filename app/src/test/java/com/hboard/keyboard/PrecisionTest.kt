@@ -171,6 +171,19 @@ class PrecisionTest {
     }
 
     @Test
+    fun rowsFillTheWidth() {
+        for (field in 0..2) {
+            val l = Layouts.build(Prefs(FakePrefs()), "alpha", field)
+            for (row in l.rows) {
+                val units = row.keys.sumOf { it.width.toDouble() }
+                assertTrue("row ${row.keys.joinToString("") { it.label }} = $units units (field $field)", units <= 10.0001)
+            }
+            val bottom = l.rows.last().keys.sumOf { it.width.toDouble() }
+            assertTrue("bottom row must span the full width: $bottom", kotlin.math.abs(bottom - 10.0) < 1e-4)
+        }
+    }
+
+    @Test
     fun knownCases() {
         val cases = listOf(
             "nao" to "não", "voce" to "você", "obrigafo" to "obrigado", "teh" to "the", "amanha" to "amanhã",

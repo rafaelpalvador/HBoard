@@ -39,7 +39,7 @@
         <ListPreference app:key="hint_mode" app:title="Símbolos nas teclas" app:entries="@array/hint_entries" app:entryValues="@array/hint_values" app:defaultValue="numbers" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="key_popup" app:title="Ampliar tecla ao tocar" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="emoji_key" app:title="Tecla de emoji" app:defaultValue="true" app:iconSpaceReserved="false" />
-        <SwitchPreferenceCompat app:key="globe_key" app:title="Tecla de idioma" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="globe_key2" app:title="Tecla de idioma (🌐)" app:summary="Não é necessária: o teclado entende português e inglês ao mesmo tempo" app:defaultValue="false" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="cedilla_key" app:title="Tecla Ç" app:defaultValue="false" app:iconSpaceReserved="false" />
         <ListPreference app:key="split_mode" app:title="Teclado dividido" app:entries="@array/split_entries" app:entryValues="@array/split_values" app:defaultValue="auto" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="long_press_delay" app:title="Tempo da pressão longa (ms)" app:min="150" android:max="700" app:defaultValue="300" app:showSeekBarValue="true" app:seekBarIncrement="25" app:iconSpaceReserved="false" />

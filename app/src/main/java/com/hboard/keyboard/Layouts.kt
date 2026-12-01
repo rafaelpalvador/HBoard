@@ -79,7 +79,7 @@ object Layouts {
         val keys = mutableListOf<Key>()
         val leftLabel = if (mode == "alpha") "?123" else "ABC"
         keys += Key(leftLabel, if (mode == "alpha") Codes.SYMBOLS else Codes.ALPHA, 1.5f, KeyKind.FUNCTION)
-        var spaceW = 10f - 1.5f - 1.5f
+        var spaceW = 10f - 1.5f - 1.5f - 1f  // ?123, enter and the period key
         when (isEmailOrUrl) {
             1 -> { keys += Key("@", width = 1f, popup = listOf("_", "-", "+")); spaceW -= 1f }
             2 -> { keys += Key("/", width = 1f, popup = listOf(":", "-", "_")); spaceW -= 1f }

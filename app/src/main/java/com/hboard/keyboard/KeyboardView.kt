@@ -82,9 +82,21 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
     // ---------------- geometry ----------------
     fun keyboardHeightPx(): Int {
         val l = layout ?: return (220 * dp).toInt()
-        val base = 57f * dp * prefs.heightScale / 100f
+        val base = rowBaseDp() * dp * prefs.heightScale / 100f
         val isNum = l.id == "numpad" || l.id == "phone"
         return (l.rows.sumOf { (it.heightFactor * base * (if (isNum) 1.05f else 1f)).toDouble() } + 6 * dp + prefs.bottomPadding * dp).toInt()
+    }
+
+    /**
+     * Row height follows the screen, matching Gboard's proportions: each row (key + gap) is ~9.4%
+     * of the screen height in portrait, so tall phones get tall, comfortable keys.
+     */
+    private fun rowBaseDp(): Float {
+        val m = resources.displayMetrics
+        val portraitH = maxOf(m.heightPixels, m.widthPixels) / m.density
+        val landscape = m.widthPixels > m.heightPixels
+        val r = (portraitH * 0.102f).coerceIn(56f, 92f)
+        return if (landscape) r * 0.62f else r
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -131,8 +143,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         val now = SystemClock.uptimeMillis()
         var animating = false
 
-        val gx = 4.5f * dp * prefs.keyGap / 100f
-        val gy = 7f * dp * prefs.keyGap / 100f
+        // Gaps proportional to the key slot, like the reference: ~14% of the width, ~16% of the row.
+        val gx = keyUnitW * 0.14f * prefs.keyGap / 100f
+        val gy = rowH * 0.16f * prefs.keyGap / 100f
         val radius = prefs.cornerRadius * dp
         val fontScale = prefs.fontScale / 100f
         textPaint.typeface = if (prefs.boldKeys) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
@@ -154,7 +167,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
             // Pressed keys sink slightly (very subtle, like a physical key).
             if (press > 0f && animate) {
                 // Solid keys sink; liquid-glass keys swell a little, like a drop under the finger.
-                val inset = if (t.glass) -2.2f * dp * press else 1.2f * dp * press
+                val inset = if (t.glass) -1.2f * dp * press else 1.2f * dp * press
                 rect.inset(inset, inset)
             }
             val special = k.kind == KeyKind.FUNCTION
@@ -200,13 +213,13 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                     val isNum = layout?.id == "numpad" || layout?.id == "phone"
                     val size = when {
                         k.kind == KeyKind.FUNCTION -> 15f
-                        k.isLetter -> 25f
+                        k.isLetter -> 26f
                         lbl.length > 2 -> 15f
                         isNum -> 26f
                         else -> 22f
                     } * fontScale
                     // Never let the label overflow small keys.
-                    val maxSize = rect.height() * 0.52f / sp
+                    val maxSize = rect.height() * 0.42f / sp
                     val finalSize = minOf(size, maxSize)
                     if (k.hint != null && layout?.id == "phone") {
                         drawLabel(canvas, lbl, RectF(rect.left, rect.top, rect.right, rect.bottom - rect.height() * 0.18f), fg, finalSize)

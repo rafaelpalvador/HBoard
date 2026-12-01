@@ -40,7 +40,7 @@ class Prefs(val sp: SharedPreferences) {
     val keyPopup get() = b("key_popup", true)
     val longPressDelay get() = i("long_press_delay", 300)
     val emojiKey get() = b("emoji_key", true)
-    val globeKey get() = b("globe_key", true)
+    val globeKey get() = b("globe_key2", false)
     val cedillaKey get() = b("cedilla_key", false)
     val splitMode: String get() = s("split_mode", "auto") // off, auto, on
 
