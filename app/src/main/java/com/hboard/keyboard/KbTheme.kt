@@ -74,7 +74,7 @@ data class KbTheme(
 
             var bg: Int; var key: Int; var special: Int; var text: Int
             when (mode) {
-                "dark" -> { bg = 0xFF111111.toInt(); key = 0xFF2C2C2C.toInt(); special = 0xFF232323.toInt(); text = 0xFFF1F1F1.toInt() }
+                "dark" -> { bg = Color.BLACK; key = 0xFF2E2E2E.toInt(); special = 0xFF141414.toInt(); text = 0xFFF1F1F1.toInt() }  // Gboard dark
                 "amoled" -> { bg = Color.BLACK; key = 0xFF1A1A1A.toInt(); special = 0xFF121212.toInt(); text = 0xFFF1F3F4.toInt() }
                 "dynamic" -> {
                     if (Build.VERSION.SDK_INT >= 31) {

@@ -61,7 +61,7 @@
         <SeekBarPreference app:key="bg_dim" app:title="Escurecer imagem (%)" app:min="0" android:max="80" app:defaultValue="30" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="key_borders" app:title="Bordas das teclas" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="key_alpha" app:title="Opacidade das teclas (%)" app:min="0" android:max="100" app:defaultValue="100" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
-        <SeekBarPreference app:key="key_radius" app:title="Arredondamento das teclas" app:min="0" android:max="30" app:defaultValue="9" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="key_roundness" app:title="Arredondamento das teclas (%)" app:summary="100% = igual ao Gboard" app:min="0" android:max="300" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="10" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="key_gap" app:title="Espaço entre teclas (%)" app:min="0" android:max="200" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="10" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="font_scale" app:title="Tamanho das letras (%)" app:min="70" android:max="150" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
         <SeekBarPreference app:key="hint_scale" app:title="Tamanho dos números/símbolos (%)" app:min="60" android:max="160" app:defaultValue="100" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />

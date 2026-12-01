@@ -215,7 +215,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         top.addView(toolbarRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         top.addView(sRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         top.addView(iRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        container.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpi(46)))
+        container.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, toolbarH()))
 
         val c = FrameLayout(this).apply { clipChildren = false }
         content = c
@@ -349,26 +349,37 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         updateSuggestions()
     }
 
+    /** Gboard proportions (fraction of the screen's short side): bar 12.2%, icons 4.2%, mic circle 7.7%. */
+    private val screenW: Int get() = resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) }
+    private fun toolbarH() = (screenW * 0.122f).toInt()
+
     private fun buildToolbar(t: KbTheme): View {
         val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(2), 0, dpi(2), 0) }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val barH = toolbarH()
+        val iconBox = (screenW * 0.05f).toInt()
+        val pad = ((barH - iconBox) / 2).coerceAtLeast(0)
         for (tool in prefs.toolbarOrder) {
             val ic = Prefs.TOOL_ICONS[tool] ?: continue
             val b = iconButton(this, ic, if (tool == "gemini") t.accent else t.text, 46, 11) { v -> haptics.perform(v, Haptics.Kind.FUNCTION); onTool(tool) }
             if (tool == "voice") {
                 // Microphone in a filled circle, like Gboard.
                 voiceButton = b
-                b.background = roundRect(t.keySpecial.let { if (android.graphics.Color.alpha(it) < 80) t.key else it }, dp(19f))
+                val d = (screenW * 0.077f).toInt()
+                b.background = roundRect(t.key.let { if (android.graphics.Color.alpha(it) < 80) t.keySpecial else it }, d / 2f)
+                val p2 = (d - iconBox) / 2
+                b.setPadding(p2, p2, p2, p2)
                 val holder = FrameLayout(this)
-                holder.addView(b, FrameLayout.LayoutParams(dpi(38), dpi(38), Gravity.CENTER).also { b.setPadding(dpi(9), dpi(9), dpi(9), dpi(9)) })
-                row.addView(holder, LinearLayout.LayoutParams(0, dpi(46), 1f))
+                holder.addView(b, FrameLayout.LayoutParams(d, d, Gravity.CENTER))
+                row.addView(holder, LinearLayout.LayoutParams(0, barH, 1f))
                 continue
             }
-            row.addView(b, LinearLayout.LayoutParams(0, dpi(46), 1f).apply { width = 0 })
+            b.setPadding(pad, pad, pad, pad)
+            row.addView(b, LinearLayout.LayoutParams(0, barH, 1f))
         }
         hs.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        // Give each tool a fair share of the width but never narrower than 46dp.
-        row.post { val minW = dpi(46) * row.childCount; if (row.width < minW) row.layoutParams = FrameLayout.LayoutParams(minW, ViewGroup.LayoutParams.MATCH_PARENT) }
+        // Give each tool a fair share of the width but never narrower than the bar height.
+        row.post { val minW = barH * row.childCount; if (row.width < minW) row.layoutParams = FrameLayout.LayoutParams(minW, ViewGroup.LayoutParams.MATCH_PARENT) }
         return hs
     }
     private var voiceButton: View? = null
@@ -406,7 +417,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         panel = p
         c.removeAllViews()
         geminiPanel = null
-        val h = panelHeight() + if (p == Panel.KEYBOARD) 0 else dpi(46)
+        val h = panelHeight() + if (p == Panel.KEYBOARD) 0 else toolbarH()
         when (p) {
             Panel.KEYBOARD -> { setLayout(if (layoutMode == "numpad" || layoutMode == "phone") layoutMode else "alpha"); c.addView(kv) }
             Panel.EMOJI -> c.addView(EmojiPanel(this, t, h, onEmoji = { commitEmoji(it) }, onDelete = { onFunction(Codes.DELETE) },

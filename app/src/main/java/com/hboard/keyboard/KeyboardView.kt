@@ -80,23 +80,23 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
     private var rowH = 1f
 
     // ---------------- geometry ----------------
+    /*
+     * Geometry copied from Gboard (measured on a 1280px-wide screenshot, expressed as a fraction of
+     * the screen's short side W):
+     *   row pitch 0.2078·W · key height = 87% of the pitch · horizontal pitch W/10 · key width 86.6%
+     *   side margin 0.011·W · top padding 0.013·W · corner radius 13.5% of key width
+     *   letters: cap height 24% of key · digits: 15% of key, top-right · icons 24.5% of key
+     */
+    private val screenW: Float get() = resources.displayMetrics.let { min(it.widthPixels, it.heightPixels).toFloat() }
+    private val landscape: Boolean get() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
+    private fun rowPitchPx(): Float = screenW * 0.2078f * (if (landscape) 0.52f else 1f) * prefs.heightScale / 100f
+    private fun topPadPx() = screenW * 0.013f
+
     fun keyboardHeightPx(): Int {
         val l = layout ?: return (220 * dp).toInt()
-        val base = rowBaseDp() * dp * prefs.heightScale / 100f
+        val base = rowPitchPx()
         val isNum = l.id == "numpad" || l.id == "phone"
-        return (l.rows.sumOf { (it.heightFactor * base * (if (isNum) 1.05f else 1f)).toDouble() } + 6 * dp + prefs.bottomPadding * dp).toInt()
-    }
-
-    /**
-     * Row height follows the screen, matching Gboard's proportions: each row (key + gap) is ~9.4%
-     * of the screen height in portrait, so tall phones get tall, comfortable keys.
-     */
-    private fun rowBaseDp(): Float {
-        val m = resources.displayMetrics
-        val portraitH = maxOf(m.heightPixels, m.widthPixels) / m.density
-        val landscape = m.widthPixels > m.heightPixels
-        val r = (portraitH * 0.102f).coerceIn(56f, 92f)
-        return if (landscape) r * 0.62f else r
+        return (l.rows.sumOf { (it.heightFactor * base * (if (isNum) 1.05f else 1f)).toDouble() } + topPadPx() + prefs.bottomPadding * dp).toInt()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -112,8 +112,10 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
     private fun computeGeometry() {
         val l = layout ?: return
         val w = width.toFloat(); if (w <= 0) return
-        val usableH = keyboardHeightPx() - 6 * dp - prefs.bottomPadding * dp
-        val (uw, rh) = layoutKeys(l, w, 3 * dp, usableH, 2 * dp, splitActive)
+        val usableH = keyboardHeightPx() - topPadPx() - prefs.bottomPadding * dp
+        // padX + half gap = Gboard's 1.1% side margin
+        val padX = (screenW * 0.011f - w / 10f * 0.134f / 2f).coerceAtLeast(0f)
+        val (uw, rh) = layoutKeys(l, w, topPadPx(), usableH, padX, splitActive)
         keyUnitW = uw; rowH = rh
         touch = TouchModel(l, uw, rh)
     }
@@ -144,9 +146,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         var animating = false
 
         // Gaps proportional to the key slot, like the reference: ~14% of the width, ~16% of the row.
-        val gx = keyUnitW * 0.14f * prefs.keyGap / 100f
-        val gy = rowH * 0.16f * prefs.keyGap / 100f
-        val radius = prefs.cornerRadius * dp
+        val gx = keyUnitW * 0.134f * prefs.keyGap / 100f
+        val gy = rowH * 0.132f * prefs.keyGap / 100f
+        val radius = keyUnitW * 0.866f * 0.135f * prefs.keyRoundness / 100f
         val fontScale = prefs.fontScale / 100f
         textPaint.typeface = if (prefs.boldKeys) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         val upper = shiftState != 0
@@ -174,7 +176,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
             val isEnter = k.kind == KeyKind.ENTER
             val base = when {
                 isEnter -> t.accent
-                special -> t.keySpecial
+                special && k.code != Codes.EMOJI -> t.keySpecial
                 else -> t.key
             }
             val pressedColor = if (isEnter) KbTheme.shade(t.accent, if (t.isDark) 0.25f else -0.18f) else t.keyPressed
@@ -197,43 +199,44 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 }
             }
             val fg = if (isEnter) t.onAccent else t.text
-            val iconFrac = 0.44f
+            val kh = rect.height()
+            val ic = kh * 0.245f
             when (k.code) {
-                Codes.SHIFT -> drawIcon(canvas, when (shiftState) { 2 -> R.drawable.ic_shift_lock; 1 -> R.drawable.ic_shift_on; else -> R.drawable.ic_shift }, rect, if (shiftState == 2) t.accent else fg, iconFrac)
-                Codes.DELETE -> drawIcon(canvas, R.drawable.ic_backspace, rect, fg, iconFrac)
-                Codes.ENTER -> if (enterLabel != null) drawLabel(canvas, enterLabel!!, rect, fg, 15f * fontScale) else drawIcon(canvas, enterIcon, rect, fg, iconFrac)
-                Codes.EMOJI -> drawIcon(canvas, R.drawable.ic_emoji, rect, fg, iconFrac)
-                Codes.GLOBE -> drawIcon(canvas, R.drawable.ic_globe, rect, fg, iconFrac)
+                Codes.SHIFT -> drawIconPx(canvas, when (shiftState) { 2 -> R.drawable.ic_shift_lock; 1 -> R.drawable.ic_shift_on; else -> R.drawable.ic_shift }, rect, if (shiftState == 2) t.accent else fg, ic)
+                Codes.DELETE -> drawIconPx(canvas, R.drawable.ic_backspace, rect, fg, ic)
+                Codes.ENTER -> if (enterLabel != null) drawLabel(canvas, enterLabel!!, rect, fg, kh * 0.17f / sp) else drawIconPx(canvas, enterIcon, rect, fg, ic)
+                Codes.EMOJI -> drawIconPx(canvas, R.drawable.ic_emoji, rect, fg, ic)
+                Codes.GLOBE -> drawIconPx(canvas, R.drawable.ic_globe, rect, fg, ic)
                 Codes.SPACE -> if (spaceLabel.isNotEmpty()) {
-                    textPaint.color = t.hint; textPaint.textSize = 13f * sp * fontScale
+                    textPaint.color = t.hint; textPaint.textSize = kh * 0.165f * fontScale
                     canvas.drawText(spaceLabel, rect.centerX(), rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
                 }
                 else -> {
                     val lbl = if (k.isLetter && upper) k.label.uppercase() else k.label
                     val isNum = layout?.id == "numpad" || layout?.id == "phone"
-                    val size = when {
-                        k.kind == KeyKind.FUNCTION -> 15f
-                        k.isLetter -> 26f
-                        lbl.length > 2 -> 15f
-                        isNum -> 26f
-                        else -> 22f
-                    } * fontScale
-                    // Never let the label overflow small keys.
-                    val maxSize = rect.height() * 0.42f / sp
-                    val finalSize = minOf(size, maxSize)
+                    // Sizes as a fraction of the key height (Gboard: capital letters are 24% of the key).
+                    val frac = when {
+                        k.kind == KeyKind.FUNCTION -> 0.17f
+                        k.isLetter -> 0.343f
+                        lbl.length > 2 -> 0.17f
+                        isNum -> 0.30f
+                        else -> 0.30f
+                    }
+                    val finalSize = kh * frac * fontScale / sp
                     if (k.hint != null && layout?.id == "phone") {
                         drawLabel(canvas, lbl, RectF(rect.left, rect.top, rect.right, rect.bottom - rect.height() * 0.18f), fg, finalSize)
                         hintPaint.color = t.hint; hintPaint.textSize = 9.5f * sp * fontScale
                         canvas.drawText(k.hint, rect.centerX(), rect.bottom - rect.height() * 0.14f, hintPaint)
                     } else {
+                        drawLabel(canvas, lbl, rect, fg, finalSize)
                         if (k.hint != null && k.isLetter) {
-                            // Letter sits a little lower and the digit hugs the top-right corner, so they never touch.
-                            val shifted = RectF(rect.left, rect.top + rect.height() * 0.08f, rect.right, rect.bottom + rect.height() * 0.08f)
-                            drawLabel(canvas, lbl, shifted, fg, finalSize * 0.96f)
+                            // Gboard: small digit in the top-right corner (cap height ~10% of the key).
                             hintPaint.color = t.hint
-                            hintPaint.textSize = 10f * sp * prefs.hintScale / 100f
-                            canvas.drawText(k.hint, rect.right - 5.5f * dp, rect.top + 2f * dp - hintPaint.ascent(), hintPaint)
-                        } else drawLabel(canvas, lbl, rect, fg, finalSize)
+                            hintPaint.textSize = kh * 0.15f * prefs.hintScale / 100f
+                            hintPaint.textAlign = Paint.Align.RIGHT
+                            canvas.drawText(k.hint, rect.right - rect.width() * 0.055f, rect.top + kh * 0.05f - hintPaint.ascent() * 0.92f, hintPaint)
+                            hintPaint.textAlign = Paint.Align.CENTER
+                        }
                     }
                 }
             }
@@ -260,6 +263,16 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         var tw = textPaint.measureText(s)
         while (tw > r.width() * 0.9f && textPaint.textSize > 8 * sp) { textPaint.textSize -= sp; tw = textPaint.measureText(s) }
         c.drawText(s, r.centerX(), r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2, textPaint)
+    }
+
+    private fun drawIconPx(c: Canvas, res: Int, r: RectF, color: Int, sizePx: Float) {
+        val d = icon(res)
+        // The vector icons have ~2px padding in a 24px box; compensate so the glyph matches Gboard's size.
+        val s = (sizePx * 1.2f).toInt().coerceAtLeast((16 * dp).toInt())
+        val l = (r.centerX() - s / 2).toInt(); val tp = (r.centerY() - s / 2).toInt()
+        d.setBounds(l, tp, l + s, tp + s)
+        d.setTint(color)
+        d.draw(c)
     }
 
     private fun drawIcon(c: Canvas, res: Int, r: RectF, color: Int, frac: Float) {

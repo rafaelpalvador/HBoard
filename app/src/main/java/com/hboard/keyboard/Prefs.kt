@@ -58,6 +58,8 @@ class Prefs(val sp: SharedPreferences) {
     val fontScale get() = i("font_scale", 100)
     val boldKeys get() = b("bold_keys", false)
     val cornerRadius get() = i("key_radius", 9)
+    /** 100 = Gboard's corner radius (13.5% of the key width). */
+    val keyRoundness get() = i("key_roundness", 100)
     val pillKeys get() = b("pill_keys", true)
     val hintScale get() = i("hint_scale", 100)
     var sideLeft: Int
@@ -112,12 +114,13 @@ class Prefs(val sp: SharedPreferences) {
     fun setHeightScale(v: Int) = sp.edit().putInt("height_scale", v.coerceIn(60, 160)).apply()
 
     var toolbarOrder: List<String>
-        get() = s("toolbar_order", DEFAULT_TOOLBAR.joinToString(",")).split(",").filter { it in ALL_TOOLS }.ifEmpty { DEFAULT_TOOLBAR }
-        set(v) = sp.edit().putString("toolbar_order", v.joinToString(",")).apply()
+        get() = s("toolbar_order2", DEFAULT_TOOLBAR.joinToString(",")).split(",").filter { it in ALL_TOOLS }.ifEmpty { DEFAULT_TOOLBAR }
+        set(v) = sp.edit().putString("toolbar_order2", v.joinToString(",")).apply()
 
     companion object {
         val ALL_TOOLS = listOf("clipboard", "emoji", "gemini", "voice", "textedit", "modes", "settings")
-        val DEFAULT_TOOLBAR = ALL_TOOLS
+        // Gboard-like order: tools first, microphone last (in a circle).
+        val DEFAULT_TOOLBAR = listOf("clipboard", "emoji", "gemini", "textedit", "settings", "modes", "voice")
         val TOOL_LABELS = mapOf(
             "clipboard" to "Área de transferência",
             "emoji" to "Emojis",
