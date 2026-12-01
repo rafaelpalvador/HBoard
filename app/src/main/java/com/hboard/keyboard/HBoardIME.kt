@@ -317,13 +317,40 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         wrap.y = prefs.floatY.coerceIn(0f, 1f) * maxY
     }
 
+    private var navTarget: View? = null
+
+    /**
+     * Keep the keys clear of the system's bottom bar (gesture pill, or the ⌄ / 🌐 buttons Android
+     * draws under keyboards). On Android 15+ the keyboard window reaches the screen edge, and some
+     * phones (e.g. Samsung) don't report that bar in the insets, so we also check the geometry.
+     */
     private fun applyNavInsets(v: View) {
-        ViewCompat.setOnApplyWindowInsetsListener(v) { view, insets ->
-            val nb = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            navInset = nb
-            view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, nb)
-            insets
+        navTarget = v
+        ViewCompat.setOnApplyWindowInsetsListener(v) { _, insets -> updateBottomInset(insets); insets }
+        v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> v.post { updateBottomInset(null) } }
+    }
+
+    private fun systemBarHeightPx(): Int {
+        val r = resources
+        for (name in listOf("navigation_bar_frame_height", "navigation_bar_height")) {
+            val id = r.getIdentifier(name, "dimen", "android")
+            if (id != 0) { val h = r.getDimensionPixelSize(id); if (h > 0) return h }
         }
+        return dpi(48)
+    }
+
+    private fun updateBottomInset(given: WindowInsetsCompat?) {
+        val v = navTarget ?: return
+        val ins = given ?: window?.window?.decorView?.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it) }
+        var nb = ins?.getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.tappableElement())?.bottom ?: 0
+        if (nb == 0 && Build.VERSION.SDK_INT >= 30 && v.height > 0) {
+            val loc = IntArray(2); v.getLocationOnScreen(loc)
+            val screenH = (getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).currentWindowMetrics.bounds.height()
+            // Our window reaches the bottom edge but nobody told us about the bar there.
+            if (loc[1] + v.height >= screenH - 2) nb = systemBarHeightPx()
+        }
+        navInset = nb
+        if (v.paddingBottom != nb) v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, nb)
     }
 
     override fun onComputeInsets(outInsets: Insets) {
