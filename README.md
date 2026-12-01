@@ -2,7 +2,16 @@
 
 Teclado Android focado em **precisão para escrever**, com digitação no estilo Gboard, personalização no estilo Samsung, **área de transferência estilo Samsung** e **Gemini** embutido.
 
-## Instalar
+## Instalar pelo Obtainium (atualizações automáticas)
+
+1. Instale o [Obtainium](https://github.com/ImranR98/Obtainium).
+2. Toque em **Adicionar app** e cole: `https://github.com/rafaelpalvador/hboard`
+   (ou abra no celular o link `obtainium://add/https://github.com/rafaelpalvador/hboard`).
+3. Toque em **Adicionar** e depois em **Instalar**.
+
+As versões novas chegam pelas [Releases](https://github.com/rafaelpalvador/hboard/releases). Para publicar uma: aba **Actions** → **Publicar release (Obtainium)** → **Run workflow**. A automação compila o APK e cria a release `vX.Y.Z` com a versão do `app/build.gradle.kts`.
+
+## Instalar manualmente
 
 1. Baixe o APK: [`apk/HBoard.apk`](apk/HBoard.apk).
 2. Abra o arquivo no celular e permita "instalar apps desconhecidos" se o Android pedir.
