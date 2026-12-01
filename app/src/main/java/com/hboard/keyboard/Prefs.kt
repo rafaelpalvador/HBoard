@@ -51,6 +51,8 @@ class Prefs(val sp: SharedPreferences) {
     val customKey: String get() = s("custom_key", "#37474F")
     val customText: String get() = s("custom_text", "#FFFFFF")
     val keyBorders get() = b("key_borders", true)
+    val glassBlur get() = i("glass_blur", 45)
+    val glassClarity get() = i("glass_clarity", 55)
     val keyAlpha get() = i("key_alpha", 100)
     val bgDim get() = i("bg_dim", 30)
     val fontScale get() = i("font_scale", 100)

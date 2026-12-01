@@ -153,7 +153,8 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
             rect.set(k.x + gx / 2, k.y + gy / 2, k.x + k.w - gx / 2, k.y + k.h - gy / 2)
             // Pressed keys sink slightly (very subtle, like a physical key).
             if (press > 0f && animate) {
-                val inset = 1.2f * dp * press
+                // Solid keys sink; liquid-glass keys swell a little, like a drop under the finger.
+                val inset = if (t.glass) -2.2f * dp * press else 1.2f * dp * press
                 rect.inset(inset, inset)
             }
             val special = k.kind == KeyKind.FUNCTION
@@ -165,7 +166,10 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
             }
             val pressedColor = if (isEnter) KbTheme.shade(t.accent, if (t.isDark) 0.25f else -0.18f) else t.keyPressed
             val r = if (isPill(k)) rect.height() / 2f else radius
-            val drawBg = t.borders || isEnter || press > 0f
+            if (t.glass) {
+                drawGlassKey(canvas, k, r, if (isEnter) KbTheme.shade(t.accent, 0f).let { android.graphics.Color.argb(205, android.graphics.Color.red(it), android.graphics.Color.green(it), android.graphics.Color.blue(it)) } else base, press, isEnter)
+            }
+            val drawBg = !t.glass && (t.borders || isEnter || press > 0f)
             if (drawBg) {
                 if (t.borders && !t.isDark && !isEnter) {
                     shadowPaint.color = android.graphics.Color.argb(38, 0, 0, 0)
@@ -252,6 +256,51 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         d.setBounds(l, tp, l + s, tp + s)
         d.setTint(color)
         d.draw(c)
+    }
+
+    // ---------------- Liquid Glass ----------------
+    private val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val lastTouch = HashMap<Key, Pt>()
+
+    /**
+     * A glass key: translucent body, a bright specular band on top, a light-catching rim that is
+     * brighter on the top-left, a soft contact shadow, and — while pressed — a liquid glow that
+     * follows the exact point under the finger.
+     */
+    private fun drawGlassKey(c: Canvas, k: Key, r: Float, body: Int, press: Float, isEnter: Boolean) {
+        val t = theme
+        val dark = t.isDark
+        // contact shadow
+        shadowPaint.color = android.graphics.Color.argb(if (dark) 70 else 34, 0, 0, 0)
+        c.drawRoundRect(rect.left, rect.top + 1.6f * dp, rect.right, rect.bottom + 1.6f * dp, r, r, shadowPaint)
+        // body
+        glassPaint.shader = null
+        glassPaint.color = body
+        c.drawRoundRect(rect, r, r, glassPaint)
+        // specular band (top ~half)
+        glassPaint.shader = android.graphics.LinearGradient(0f, rect.top, 0f, rect.top + rect.height() * 0.55f,
+            android.graphics.Color.argb(if (isEnter) 80 else if (dark) 46 else 120, 255, 255, 255), android.graphics.Color.TRANSPARENT,
+            android.graphics.Shader.TileMode.CLAMP)
+        c.drawRoundRect(rect.left + 1f, rect.top + 1f, rect.right - 1f, rect.bottom - 1f, r, r, glassPaint)
+        // liquid glow at the finger
+        if (press > 0f) {
+            val p = lastTouch[k] ?: Pt(rect.centerX(), rect.centerY())
+            val rad = maxOf(rect.width(), rect.height()) * 1.1f
+            glassPaint.shader = android.graphics.RadialGradient(p.x.coerceIn(rect.left, rect.right), p.y.coerceIn(rect.top, rect.bottom), rad,
+                android.graphics.Color.argb(((if (dark) 120 else 170) * press).toInt().coerceIn(0, 255), 255, 255, 255),
+                android.graphics.Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP)
+            c.drawRoundRect(rect, r, r, glassPaint)
+        }
+        glassPaint.shader = null
+        // rim: light hits the top-left edge
+        rimPaint.strokeWidth = 1.1f * dp
+        rimPaint.shader = android.graphics.LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+            android.graphics.Color.argb(if (dark) 120 else 230, 255, 255, 255), android.graphics.Color.argb(if (dark) 18 else 60, 255, 255, 255),
+            android.graphics.Shader.TileMode.CLAMP)
+        val h = rimPaint.strokeWidth / 2
+        c.drawRoundRect(rect.left + h, rect.top + h, rect.right - h, rect.bottom - h, r, r, rimPaint)
+        rimPaint.shader = null
     }
 
     private val previewRect = RectF()
@@ -384,6 +433,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 p.key = hitTest(p.downX, p.downY, p)
                 val k = p.key ?: return true
                 p.downTime = SystemClock.uptimeMillis()
+                lastTouch[k] = Pt(p.downX, p.downY)
                 // Haptic first: it is the most latency-sensitive feedback.
                 haptic(hapticFor(k))
                 pointers[p.id] = p
@@ -400,6 +450,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 for (i in 0 until e.pointerCount) {
                     val p = pointers[e.getPointerId(i)] ?: continue
                     p.x = e.getX(i); p.y = e.getY(i)
+                    if (theme.glass) p.key?.let { lastTouch[it]?.set(p.x, p.y); invalidate() }
                     onMove(p)
                 }
             }

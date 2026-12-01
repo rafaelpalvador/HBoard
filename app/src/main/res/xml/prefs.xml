@@ -48,6 +48,8 @@
 
     <PreferenceCategory app:title="Aparência" app:iconSpaceReserved="false">
         <ListPreference app:key="theme" app:title="Tema" app:entries="@array/theme_entries" app:entryValues="@array/theme_values" app:defaultValue="system" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="glass_blur" app:title="Liquid Glass: desfoque (dp)" app:summary="Desfoca o app atrás do teclado (Android 12 ou mais novo)" app:min="0" android:max="100" app:defaultValue="45" app:showSeekBarValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="glass_clarity" app:title="Liquid Glass: transparência (%)" app:min="0" android:max="100" app:defaultValue="55" app:showSeekBarValue="true" app:seekBarIncrement="5" app:iconSpaceReserved="false" />
         <ListPreference app:key="accent_color" app:title="Cor de destaque" app:entries="@array/accent_entries" app:entryValues="@array/accent_values" app:defaultValue="auto" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="pill_keys" app:title="Enter e ?123 arredondados" app:summary="Formato de pílula, como no Gboard" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="press_animation" app:title="Animação ao tocar" app:summary="Tecla afunda, balão aparece e some suavemente" app:defaultValue="true" app:iconSpaceReserved="false" />

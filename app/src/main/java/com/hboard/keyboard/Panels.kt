@@ -155,7 +155,7 @@ class ModesPanel(
 
         val r4 = row(ctx)
         val th = prefs.theme
-        for ((id, name) in listOf("system" to "Sistema", "light" to "Claro", "dark" to "Escuro", "amoled" to "AMOLED")) {
+        for ((id, name) in listOf("system" to "Sistema", "light" to "Claro", "dark" to "Escuro", "amoled" to "AMOLED", "glass" to "Vidro")) {
             r4.cell(panelButton(ctx, t, name, null, th == id) { prefs.sp.edit().putString("theme", id).apply(); onChanged() })
         }
         addView(r4, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))

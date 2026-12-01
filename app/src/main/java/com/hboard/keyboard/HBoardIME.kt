@@ -169,8 +169,18 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     private fun isFloating() = prefs.handMode == "float"
 
     @SuppressLint("ClickableViewAccessibility")
+    /** Liquid Glass: ask the system to blur the app behind the keyboard window (Android 12+). */
+    private fun applyWindowGlass(t: KbTheme) {
+        val w = window?.window ?: return
+        try {
+            if (t.glass) w.setFormat(PixelFormat.TRANSLUCENT)
+            if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(if (t.glass && t.glassBlur) dpi(prefs.glassBlur) else 0)
+        } catch (_: Throwable) {}
+    }
+
     private fun buildViews(): View {
         val t = KbTheme.from(this, prefs); theme = t
+        applyWindowGlass(t)
         kv = KeyboardView(this, prefs).also { it.listener = this; it.theme = t; it.haptics = haptics }
         strip = SuggestionStrip(this).also { it.listener = this; it.theme = t }
 
@@ -1338,8 +1348,10 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
 class BgDrawable(private val t: KbTheme) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val r = RectF()
+    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun draw(canvas: Canvas) {
         val b = bounds
+        if (t.glass) { drawGlass(canvas); return }
         canvas.drawColor(t.background)
         val bmp = t.backgroundImage ?: return
         val scale = maxOf(b.width().toFloat() / bmp.width, b.height().toFloat() / bmp.height)
@@ -1350,8 +1362,29 @@ class BgDrawable(private val t: KbTheme) : Drawable() {
         canvas.restore()
         canvas.drawColor(android.graphics.Color.argb(t.bgDim * 255 / 100, 0, 0, 0))
     }
+    /** Frosted glass panel: blurred image (or the system-blurred app behind), tint and a soft top sheen. */
+    private fun drawGlass(canvas: Canvas) {
+        val b = bounds
+        val img = t.blurredImage
+        if (img != null) {
+            val scale = maxOf(b.width().toFloat() / img.width, b.height().toFloat() / img.height)
+            val bw = img.width * scale; val bh = img.height * scale
+            r.set(b.left + (b.width() - bw) / 2, b.top + (b.height() - bh) / 2, b.left + (b.width() + bw) / 2, b.top + (b.height() + bh) / 2)
+            canvas.save(); canvas.clipRect(b)
+            canvas.drawBitmap(img, null, r, paint)
+            canvas.restore()
+            canvas.drawColor(if (t.isDark) android.graphics.Color.argb(90 + t.bgDim, 10, 12, 18) else android.graphics.Color.argb(70, 255, 255, 255))
+        } else canvas.drawColor(t.background)
+        sheen.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + b.height() * 0.35f,
+            android.graphics.Color.argb(if (t.isDark) 28 else 60, 255, 255, 255), android.graphics.Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawRect(b, sheen)
+        // Hairline highlight along the top edge, like the rim of a glass sheet.
+        sheen.shader = null; sheen.color = android.graphics.Color.argb(if (t.isDark) 60 else 140, 255, 255, 255)
+        canvas.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top + 1.5f, sheen)
+    }
+
     override fun setAlpha(alpha: Int) {}
     override fun setColorFilter(colorFilter: ColorFilter?) {}
     @Deprecated("Deprecated in Java")
-    override fun getOpacity() = PixelFormat.OPAQUE
+    override fun getOpacity() = if (t.glass) PixelFormat.TRANSLUCENT else PixelFormat.OPAQUE
 }

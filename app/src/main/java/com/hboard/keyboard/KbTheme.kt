@@ -26,6 +26,11 @@ data class KbTheme(
     val borders: Boolean,
     val backgroundImage: Bitmap?,
     val bgDim: Int,
+    /** Liquid Glass: translucent keys with highlights; [glassBlur] = the system blurs the app behind. */
+    val glass: Boolean = false,
+    val glassBlur: Boolean = false,
+    /** Pre-blurred copy of the background image, used by the glass theme. */
+    val blurredImage: Bitmap? = null,
 ) {
     companion object {
         private fun parse(c: String, d: Int) = try { Color.parseColor(c.trim()) } catch (_: Exception) { d }
@@ -60,6 +65,9 @@ data class KbTheme(
             val nightSystem = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             var mode = p.theme
             if (mode == "system") mode = if (nightSystem) "dark" else "light"
+            if (mode == "glass" || mode == "glass_light" || mode == "glass_dark") return glass(ctx, p, when (mode) {
+                "glass_light" -> false; "glass_dark" -> true; else -> nightSystem
+            })
             val darkish = mode == "dark" || mode == "amoled" || (mode == "dynamic" && nightSystem) ||
                 (mode == "custom" && lum(parse(p.customBg, 0xFF263238.toInt())) < 0.5)
             val accent = if (p.accentColor == "auto") autoAccent(ctx, darkish) else parse(p.accentColor, 0xFF1A73E8.toInt())
@@ -104,6 +112,51 @@ data class KbTheme(
                 return ctx.resources.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600, null)
             }
             return if (dark) 0xFF8AD4CE.toInt() else 0xFF1A73E8.toInt()
+        }
+
+        /** True when this phone can blur what is behind a window (Android 12+, enabled by the system). */
+        fun blurSupported(ctx: Context): Boolean {
+            if (Build.VERSION.SDK_INT < 31) return false
+            return try { (ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).isCrossWindowBlurEnabled } catch (_: Throwable) { false }
+        }
+
+        private var cachedBlurSrc: Bitmap? = null
+        private var cachedBlur: Bitmap? = null
+
+        /** Cheap, good-looking blur: shrink a lot, then let bilinear filtering scale it back up. */
+        private fun blurred(src: Bitmap?): Bitmap? {
+            if (src == null) return null
+            if (cachedBlurSrc === src && cachedBlur != null) return cachedBlur
+            val small = Bitmap.createScaledBitmap(src, (src.width / 16).coerceAtLeast(2), (src.height / 16).coerceAtLeast(2), true)
+            val mid = Bitmap.createScaledBitmap(small, (src.width / 6).coerceAtLeast(2), (src.height / 6).coerceAtLeast(2), true)
+            cachedBlurSrc = src; cachedBlur = mid
+            return mid
+        }
+
+        private fun glass(ctx: Context, p: Prefs, dark: Boolean): KbTheme {
+            val blur = p.glassBlur > 0 && blurSupported(ctx) && p.handMode != "float"
+            val img = loadBg(ctx)
+            // How much of the app shows through: more when the system blurs it for us.
+            val see = p.glassClarity / 100f
+            val bgAlpha = when {
+                img != null -> 0
+                blur -> (210 - 170 * see).toInt()
+                else -> (245 - 70 * see).toInt()
+            }.coerceIn(0, 255)
+            val bg = if (dark) Color.argb(bgAlpha, 16, 18, 24) else Color.argb(bgAlpha, 236, 239, 244)
+            val key = if (dark) Color.argb(46, 255, 255, 255) else Color.argb(150, 255, 255, 255)
+            val special = if (dark) Color.argb(28, 255, 255, 255) else Color.argb(90, 255, 255, 255)
+            val text = if (dark) Color.WHITE else 0xFF101114.toInt()
+            val accent = if (p.accentColor == "auto") autoAccent(ctx, dark) else parse(p.accentColor, 0xFF1A73E8.toInt())
+            return KbTheme(
+                background = bg, key = key, keySpecial = special,
+                keyPressed = if (dark) Color.argb(90, 255, 255, 255) else Color.argb(220, 255, 255, 255),
+                text = text, hint = withAlpha(text, 150), accent = accent,
+                onAccent = if (lum(accent) > 0.6) Color.BLACK else Color.WHITE,
+                popup = if (dark) Color.argb(235, 44, 46, 52) else Color.argb(245, 255, 255, 255), popupText = text,
+                stripText = text, divider = withAlpha(text, 40), isDark = dark, borders = true,
+                backgroundImage = img, bgDim = p.bgDim, glass = true, glassBlur = blur, blurredImage = blurred(img),
+            )
         }
 
         private fun build(ctx: Context, p: Prefs, bg: Int, key0: Int, special0: Int, text: Int, accent: Int): KbTheme {

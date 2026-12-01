@@ -74,7 +74,7 @@ Resultados dos testes automáticos (`PrecisionTest`), com toques simulados com e
 - Atalho para colar o que acabou de ser copiado na barra de sugestões
 
 **Personalização (estilo Samsung)**
-- Temas: claro, escuro, AMOLED, Material You (cores do papel de parede) e cores personalizadas
+- Temas: claro, escuro, AMOLED, Material You (cores do papel de parede), **Liquid Glass** (vidro: desfoca o app por trás no Android 12+, reflexos nas teclas, brilho líquido no ponto do toque) e cores personalizadas
 - Cor de destaque e imagem de fundo (com escurecimento)
 - Bordas, opacidade, arredondamento e espaço entre teclas
 - Tamanho da fonte e negrito

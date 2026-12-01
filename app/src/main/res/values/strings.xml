@@ -11,8 +11,8 @@
     <string-array name="autocorrect_entries"><item>Desativada</item><item>Normal (recomendado)</item><item>Agressiva</item></string-array>
     <string-array name="autocorrect_values"><item>off</item><item>normal</item><item>aggressive</item></string-array>
 
-    <string-array name="theme_entries"><item>Seguir o sistema</item><item>Claro</item><item>Escuro</item><item>AMOLED (preto)</item><item>Cores do papel de parede (Material You)</item><item>Personalizado</item></string-array>
-    <string-array name="theme_values"><item>system</item><item>light</item><item>dark</item><item>amoled</item><item>dynamic</item><item>custom</item></string-array>
+    <string-array name="theme_entries"><item>Seguir o sistema</item><item>Claro</item><item>Escuro</item><item>AMOLED (preto)</item><item>Cores do papel de parede (Material You)</item><item>Liquid Glass (vidro, segue o sistema)</item><item>Liquid Glass claro</item><item>Liquid Glass escuro</item><item>Personalizado</item></string-array>
+    <string-array name="theme_values"><item>system</item><item>light</item><item>dark</item><item>amoled</item><item>dynamic</item><item>glass</item><item>glass_light</item><item>glass_dark</item><item>custom</item></string-array>
 
     <string-array name="hint_entries"><item>Só números na fileira de cima (como o Gboard)</item><item>Todos os símbolos</item><item>Nenhum</item></string-array>
     <string-array name="hint_values"><item>numbers</item><item>all</item><item>none</item></string-array>
