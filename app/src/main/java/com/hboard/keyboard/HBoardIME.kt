@@ -582,14 +582,23 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             InputType.TYPE_CLASS_PHONE -> "phone"
             else -> "alpha"
         }
+        val hasExplicitAction = !noEnterAction && (
+            (enterAction != EditorInfo.IME_ACTION_NONE && enterAction != EditorInfo.IME_ACTION_UNSPECIFIED) ||
+            (info.actionLabel != null && info.actionId != 0)
+        )
         kv.gestureEnabled = !isPassword && fieldKind == 0
-        kv.enterIcon = if (noEnterAction || multiLine) R.drawable.ic_enter else when (enterAction) {
+        kv.enterLabel = null
+        kv.enterIcon = if (!hasExplicitAction) R.drawable.ic_enter else when (enterAction) {
             EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search
             EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send
             EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_right
             EditorInfo.IME_ACTION_PREVIOUS -> R.drawable.ic_left
             EditorInfo.IME_ACTION_DONE -> R.drawable.ic_check
-            else -> R.drawable.ic_enter
+            else -> {
+                val lbl = info.actionLabel?.toString()?.trim()
+                if (!lbl.isNullOrEmpty() && lbl.length <= 8) kv.enterLabel = lbl
+                R.drawable.ic_enter
+            }
         }
         setLayout(mode)
     }
@@ -862,7 +871,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     }
 
     override fun onGestureStart() {
-        if (composing.isNotEmpty()) commitComposing(!composingFromSwipe, "")
+        // Do not commit composing text prematurely; wait until onGesture confirms a valid swipe.
     }
 
     override fun onGesture(points: List<Pt>) {
@@ -871,6 +880,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val prev = previousWords()
         val res = swipe.decode(points, kv.letterGeometry(), prev.first, prev.second)
         if (res.isEmpty()) return
+        if (composing.isNotEmpty()) commitComposing(!composingFromSwipe, "")
         val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
         markOwnEdit()
         if (before.isNotEmpty() && !before[0].isWhitespace() && before[0] !in "([{\"'¿¡/@#") ic.commitText(" ", 1)
@@ -1052,9 +1062,17 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         if (composing.isNotEmpty()) commitComposing(!composingFromSwipe, "")
         val info = currentInputEditorInfo
         val noEnterAction = info != null && info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
+        val customActionId = if (info != null && info.actionLabel != null && info.actionId != 0) info.actionId else 0
+        val hasExplicitAction = !noEnterAction && (
+            customActionId != 0 ||
+            (enterAction != EditorInfo.IME_ACTION_NONE && enterAction != EditorInfo.IME_ACTION_UNSPECIFIED)
+        )
         markOwnEdit()
-        if (!multiLine && !noEnterAction && enterAction != EditorInfo.IME_ACTION_NONE && enterAction != EditorInfo.IME_ACTION_UNSPECIFIED) {
-            ic.performEditorAction(enterAction)
+        if (hasExplicitAction) {
+            val actionToRun = if (customActionId != 0) customActionId else enterAction
+            if (!ic.performEditorAction(actionToRun)) {
+                if (multiLine) ic.commitText("\n", 1) else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            }
         } else if (multiLine) {
             ic.commitText("\n", 1)
         } else {

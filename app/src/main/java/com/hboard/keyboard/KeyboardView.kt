@@ -471,8 +471,23 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
 
     private val pointers = LinkedHashMap<Int, Ptr>()
     private var lastShiftTap = 0L
+    private var lastTapCommitTime = 0L
 
     val shiftHeld: Boolean get() = pointers.values.any { it.key?.code == Codes.SHIFT && it.mode == Mode.NORMAL }
+
+    private fun gestureMetrics(pts: List<Pt>): Pair<Float, Float> {
+        if (pts.size < 2) return 0f to 0f
+        var len = 0f
+        var minX = pts[0].x; var maxX = pts[0].x
+        var minY = pts[0].y; var maxY = pts[0].y
+        for (i in 1 until pts.size) {
+            val a = pts[i - 1]; val b = pts[i]
+            len += hypot(b.x - a.x, b.y - a.y)
+            if (b.x < minX) minX = b.x; if (b.x > maxX) maxX = b.x
+            if (b.y < minY) minY = b.y; if (b.y > maxY) maxY = b.y
+        }
+        return len to maxOf(maxX - minX, maxY - minY)
+    }
 
     private fun nearestKey(x: Float, y: Float): Key? = touch?.nearestKey(x, y)
 
@@ -494,10 +509,14 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 // Rolling input: a new finger commits any key still held by another finger.
+                // Also cancels a short accidental swipe from the previous thumb during fast 2-thumb typing.
                 for (o in pointers.values.toList()) {
                     if (o.mode == Mode.NORMAL) {
                         if (o.key?.code == Codes.SHIFT) { o.shiftUsed = true; cancelTimers(o) }
                         else { commit(o); o.mode = Mode.CONSUMED; o.showPreview = false; cancelTimers(o) }
+                    } else if (o.mode == Mode.GESTURE && gestureMetrics(o.gesture).first < keyUnitW * 1.55f) {
+                        trail.clear()
+                        commit(o); o.mode = Mode.CONSUMED; o.showPreview = false; cancelTimers(o)
                     }
                 }
                 val p = Ptr(e.getPointerId(idx))
@@ -565,7 +584,11 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                         haptic(Haptics.Kind.TICK); invalidate(); return
                     }
                 }
-                if (k.isLetter && gestureEnabled && prefs.swipeTyping && pointers.size == 1 && layout?.id == "alpha" && dist > keyUnitW * 0.5f) {
+                val inTapBurst = SystemClock.uptimeMillis() - lastTapCommitTime < 400L
+                val swipeThresh = if (inTapBurst) keyUnitW * 1.35f else keyUnitW * 0.90f
+                if (k.isLetter && gestureEnabled && prefs.swipeTyping && pointers.size == 1 && layout?.id == "alpha" &&
+                    !k.contains(p.x, p.y) && dist > swipeThresh
+                ) {
                     p.mode = Mode.GESTURE; p.showPreview = false; cancelTimers(p)
                     haptic(Haptics.Kind.GESTURE)
                     listener?.onGestureStart()
@@ -646,7 +669,17 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 if (s != null) listener?.onKeyText(s, null, null, null)
             }
             Mode.DELETE_SWIPE -> listener?.onDeleteSwipe(p.deleteWords, true)
-            Mode.GESTURE -> listener?.onGesture(p.gesture.toList())
+            Mode.GESTURE -> {
+                addGesturePoint(p)
+                val (pathLen, maxSpan) = gestureMetrics(p.gesture)
+                if (pathLen < keyUnitW * 1.25f || maxSpan < keyUnitW * 1.05f) {
+                    // Too short to be a real word swipe — treat as a normal tap on the initial key.
+                    trail.clear()
+                    commit(p)
+                } else {
+                    listener?.onGesture(p.gesture.toList())
+                }
+            }
             else -> {}
         }
         p.mode = Mode.CONSUMED
@@ -657,6 +690,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         if (k.code == Codes.DELETE && p.repeatCount > 0) return
         when (k.kind) {
             KeyKind.LETTER, KeyKind.CHAR -> {
+                lastTapCommitTime = SystemClock.uptimeMillis()
                 listener?.onKeyText(k.text, k, Pt(p.corrX, p.corrY), Pt(p.downX, p.downY))
             }
             KeyKind.SPACE -> listener?.onFunction(Codes.SPACE)

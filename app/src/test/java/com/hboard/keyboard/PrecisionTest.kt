@@ -426,5 +426,10 @@ class PrecisionTest {
         assertTrue("nao faca isso -> faça", sug.retroCorrection("não", "faca", "isso") == "faça")
         assertTrue("na pratica isso -> prática", sug.retroCorrection("na", "pratica", "isso") == "prática")
         assertTrue("o pais inteiro -> país", sug.retroCorrection("o", "pais", "inteiro") == "país")
+
+        // 6. Micro-swipes (thumb slips on 'o'/'r') must never decode as 'oo'/'rr'
+        val oCenter = g.centers['o']!!
+        val slip = listOf(Pt(oCenter.x, oCenter.y), Pt(oCenter.x + g.keyW * 0.6f, oCenter.y))
+        assertTrue("short slip must not decode as swipe", swipe.decode(slip, g, null).isEmpty())
     }
 }
