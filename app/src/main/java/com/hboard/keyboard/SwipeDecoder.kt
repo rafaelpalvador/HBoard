@@ -121,6 +121,7 @@ class SwipeDecoder(private val suggester: Suggester, private val user: UserData)
         val upNorm = normalize(up, Array(n) { Pt() })
         val corners = detectCorners(up)
         val userLen = pathLen(pts)
+        if (userLen < 1.1f) return emptyList()
         val start = pts.first(); val end = pts.last()
 
         fun near(p: Pt, maxD: Float) = centers.entries.map { it.key to dist(it.value.x - p.x, it.value.y - p.y) }
@@ -147,7 +148,7 @@ class SwipeDecoder(private val suggester: Suggester, private val user: UserData)
                 if (b != last) seq += c
                 last = b
             }
-            if (seq.isEmpty()) return
+            if (seq.size < 2) return
             val idealLen = pathLen(seq)
             if (seq.size > 1 && (userLen < idealLen * 0.45f || userLen > idealLen * 2.6f + 1.5f)) return
             // Every letter must be passed close to.
