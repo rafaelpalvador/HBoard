@@ -129,6 +129,7 @@ data class KbTheme(
             if (cachedBlurSrc === src && cachedBlur != null) return cachedBlur
             val small = Bitmap.createScaledBitmap(src, (src.width / 16).coerceAtLeast(2), (src.height / 16).coerceAtLeast(2), true)
             val mid = Bitmap.createScaledBitmap(small, (src.width / 6).coerceAtLeast(2), (src.height / 6).coerceAtLeast(2), true)
+            if (small !== mid && small !== src) small.recycle()
             cachedBlurSrc = src; cachedBlur = mid
             return mid
         }

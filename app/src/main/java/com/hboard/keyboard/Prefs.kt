@@ -31,6 +31,9 @@ class Prefs(val sp: SharedPreferences) {
     val spaceCursor get() = b("space_cursor", true)
     val deleteSwipe get() = b("delete_swipe", true)
     val undoAutocorrect get() = b("undo_autocorrect", true)
+    val splitWords get() = b("split_words", true)
+    val retroCorrect get() = b("retro_correct", true)
+    val emojiSuggest get() = b("emoji_suggest", true)
     val blockOffensive get() = b("block_offensive", false)
 
     // Keys

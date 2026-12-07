@@ -23,8 +23,10 @@ import android.util.LruCache
 private val thumbCache = object : LruCache<String, android.graphics.Bitmap>(12 * 1024 * 1024) {
     override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
 }
+private val thumbExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+private val thumbMain = android.os.Handler(android.os.Looper.getMainLooper())
 
-private fun loadThumb(path: String, maxPx: Int): android.graphics.Bitmap? {
+private fun loadThumbSync(path: String, maxPx: Int): android.graphics.Bitmap? {
     thumbCache.get(path)?.let { return it }
     return try {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -33,6 +35,17 @@ private fun loadThumb(path: String, maxPx: Int): android.graphics.Bitmap? {
         while (o.outWidth / (s * 2) >= maxPx && o.outHeight / (s * 2) >= maxPx) s *= 2
         BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = s })?.also { thumbCache.put(path, it) }
     } catch (_: Throwable) { null }
+}
+
+private fun bindThumbAsync(img: ImageView, path: String, maxPx: Int) {
+    img.tag = path
+    val cached = thumbCache.get(path)
+    if (cached != null) { img.setImageBitmap(cached); return }
+    img.setImageDrawable(null)
+    thumbExecutor.execute {
+        val bmp = loadThumbSync(path, maxPx) ?: return@execute
+        thumbMain.post { if (img.tag == path) img.setImageBitmap(bmp) }
+    }
 }
 
 /** Builds one clipboard card (text preview or image thumbnail, pin badge, selection check). */
@@ -92,7 +105,7 @@ private fun bindCard(card: View, item: ClipItem, t: KbTheme, selected: Boolean, 
     val meta = card.findViewById<TextView>(4)
     if (item.isImage) {
         text.visibility = View.GONE; img.visibility = View.VISIBLE
-        img.setImageBitmap(loadThumb(item.imagePath!!, ctx.dpi(200)))
+        bindThumbAsync(img, item.imagePath!!, ctx.dpi(200))
     } else {
         text.visibility = View.VISIBLE; img.visibility = View.GONE
         text.text = item.text?.trim()?.take(400)

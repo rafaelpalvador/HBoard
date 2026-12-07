@@ -34,10 +34,18 @@ class ClipboardRepo private constructor(private val ctx: Context) {
     private val main = Handler(Looper.getMainLooper())
     val items = ArrayList<ClipItem>()
     private val listeners = ArrayList<() -> Unit>()
-    /** Text we put on the clipboard ourselves (so pasting from history does not reorder it). */
+    /** Text or image URI we put on the clipboard ourselves (so pasting from history does not duplicate/reorder it). */
     var ignoreNext: String? = null
+    @Volatile var ignoreNextUri: String? = null
     var lastCopyTime = 0L
     var lastSuggestedId = -1L
+    private var lastId = 0L
+
+    @Synchronized private fun nextId(): Long {
+        val now = System.currentTimeMillis()
+        lastId = if (now > lastId) now else lastId + 1
+        return lastId
+    }
 
     init { load() }
 
@@ -52,8 +60,10 @@ class ClipboardRepo private constructor(private val ctx: Context) {
             val arr = JSONArray(file.readText())
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val id = o.getLong("id")
+                if (id > lastId) lastId = id
                 items += ClipItem(
-                    o.getLong("id"), o.optString("text").takeIf { o.has("text") },
+                    id, o.optString("text").takeIf { o.has("text") },
                     o.optString("image").takeIf { o.has("image") }, o.optString("mime").takeIf { o.has("mime") },
                     o.getLong("time"), o.optBoolean("pinned"),
                 )
@@ -93,6 +103,7 @@ class ClipboardRepo private constructor(private val ctx: Context) {
         val uri = item.uri
         val mime = if (desc != null && desc.mimeTypeCount > 0) desc.getMimeType(0) else null
         if (uri != null && prefs.clipImages && (mime?.startsWith("image/") == true || ctx.contentResolver.getType(uri)?.startsWith("image/") == true)) {
+            if (uri.toString() == ignoreNextUri) { ignoreNextUri = null; return }
             Thread { addImage(uri) }.start()
             return
         }
@@ -106,7 +117,7 @@ class ClipboardRepo private constructor(private val ctx: Context) {
         val now = System.currentTimeMillis()
         val existing = items.firstOrNull { it.text == text }
         if (existing != null) existing.time = now
-        else items += ClipItem(now, text, null, "text/plain", now, false)
+        else items += ClipItem(nextId(), text, null, "text/plain", now, false)
         lastCopyTime = now
         enforce()
         changed()
@@ -116,12 +127,14 @@ class ClipboardRepo private constructor(private val ctx: Context) {
         try {
             val input = ctx.contentResolver.openInputStream(uri) ?: return
             val bmp = input.use { BitmapFactory.decodeStream(it) } ?: return
-            val id = System.currentTimeMillis()
+            val id = nextId()
             val f = File(dir, "clip_$id.png")
             FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
             main.post {
-                items += ClipItem(id, null, f.path, "image/png", id, false)
-                lastCopyTime = id
+                val now = System.currentTimeMillis()
+                items += ClipItem(id, null, f.path, "image/png", now, false)
+                lastCopyTime = now
                 enforce(); changed()
             }
         } catch (_: Throwable) {}
@@ -167,6 +180,7 @@ class ClipboardRepo private constructor(private val ctx: Context) {
             ignoreNext = item.text
             cm.setPrimaryClip(ClipData.newPlainText("HBoard", item.text))
         } else if (uri != null) {
+            ignoreNextUri = uri.toString()
             cm.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "HBoard", uri))
         }
     }
