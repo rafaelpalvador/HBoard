@@ -118,6 +118,34 @@ class Trie(capacity: Int = 1 shl 18) {
 
     fun freqOf(word: String): Int { val n = find(word); return if (n < 0) 0 else freq[n] }
 
+    /** Finds the highest-frequency word in the trie whose base letters match [word] exactly. */
+    fun bestAccentMatch(word: CharSequence): Pair<String, Int>? {
+        val len = word.length
+        if (len == 0) return null
+        val sb = StringBuilder(len)
+        var bestWord: String? = null
+        var bestFreq = 0
+        fun dfs(node: Int, idx: Int) {
+            if (idx == len) {
+                val f = freq[node]
+                if (f > bestFreq) { bestFreq = f; bestWord = sb.toString() }
+                return
+            }
+            val target = Chars.base(word[idx])
+            var k = firstChild[node]
+            while (k >= 0) {
+                if (maxFreq[k] > bestFreq && Chars.base(ch[k]) == target) {
+                    sb.append(ch[k])
+                    dfs(k, idx + 1)
+                    sb.setLength(sb.length - 1)
+                }
+                k = next[k]
+            }
+        }
+        dfs(0, 0)
+        return bestWord?.let { it to bestFreq }
+    }
+
     /** Orders every node's child list by descending maxFreq so branch-and-bound DFS finds top words first. */
     fun sortChildrenByMaxFreq() {
         val buf = IntArray(64)
@@ -517,10 +545,10 @@ class Suggester(private val ctx: Context, private val user: UserData) {
             }
         }
 
-        // Missed-space / bottom-row space-typo word splitting ("tudobem" -> "tudo bem", "tudovbem" -> "tudo bem").
+        // Missed-space / bottom-row space-typo word splitting ("muitosanos" -> "muitos anos", "tudovbem" -> "tudo bem").
         if (allowSplit && n >= 4 && !input.contains(' ') && !input.contains('-') && !input.contains('\'')) {
             val bestExact = col.best.values.filter { !it.isCompletion }.maxByOrNull { it.score }
-            if (dictFreq(input) < RARE && (bestExact == null || bestExact.cost > 1.05f)) {
+            if (dictFreq(input) < RARE && (bestExact == null || bestExact.cost > 0.70f)) {
                 for (split in findWordSplits(input, prevWord)) col.add(split)
             }
         }
@@ -529,7 +557,7 @@ class Suggester(private val ctx: Context, private val user: UserData) {
             .sortedByDescending { it.score }.take(12)
     }
 
-    /** Resolves an unaccented token to its best accented dictionary form if strictly dominant. */
+    /** Resolves an unaccented token to its best exact or accented dictionary form. */
     private fun resolveWordForSplit(tok: String): Pair<String, Float>? {
         var bestWord: String? = null
         var bestScore = -Float.MAX_VALUE
@@ -540,8 +568,14 @@ class Suggester(private val ctx: Context, private val user: UserData) {
                 val s = exactF / 100f - lp
                 if (s > bestScore) { bestScore = s; bestWord = tok }
             }
+            if (tok.length >= 2) {
+                val accMatch = d.trie.bestAccentMatch(tok)
+                if (accMatch != null && accMatch.first != tok) {
+                    val s = accMatch.second / 100f - lp - 0.10f
+                    if (s > bestScore) { bestScore = s; bestWord = accMatch.first }
+                }
+            }
         }
-        // Check common accented variants directly for fast O(1) resolution in splits.
         val acc = SPLIT_ACCENTS[tok]
         if (acc != null) {
             val s = bestDictScore(acc)
@@ -553,7 +587,7 @@ class Suggester(private val ctx: Context, private val user: UserData) {
     private fun findWordSplits(input: String, prevWord: String?): List<Suggestion> {
         val n = input.length
         val out = ArrayList<Suggestion>(4)
-        // 1. Direct missed space: "tudobem" -> "tudo bem"
+        // 1. Direct missed space: "muitosanos" -> "muitos anos", "tudobem" -> "tudo bem"
         for (k in 1 until n) {
             val leftRaw = input.substring(0, k)
             val rightRaw = input.substring(k)
@@ -564,12 +598,16 @@ class Suggester(private val ctx: Context, private val user: UserData) {
             val (w1, s1) = l; val (w2, s2) = r
             val bg = contextBoost(null, w1, w2)
             val minS = min(s1, s2)
+            val bothLong = leftRaw.length >= 3 && rightRaw.length >= 3
             if (oneChar && (minS < 5.0f || bg <= 0.2f)) continue
-            if (minS < 4.5f && (bg <= 0.2f || minS < 3.6f)) continue
+            if (!oneChar) {
+                val reqMin = if (bothLong) 3.85f else 4.45f
+                if (minS < reqMin && (bg <= 0.2f || minS < 3.45f)) continue
+            }
             val sc = minS * 0.55f + max(s1, s2) * 0.45f + bg * 0.85f + (if (prevWord != null) contextBoost(null, prevWord, w1) * 0.35f else 0f) - SPLIT_PENALTY
             out += Suggestion("$w1 $w2", sc, 0.72f, isCompletion = false)
         }
-        // 2. Bottom-row letter hit instead of spacebar ("tudovbem" -> "tudo bem", "naobsei" -> "não sei")
+        // 2. Bottom-row letter hit instead of spacebar ("tudovbem" -> "tudo bem", "muitosbanos" -> "muitos anos")
         if (n >= 5) {
             for (k in 2 until n - 1) {
                 if (input[k] !in "cvbnm") continue
@@ -580,7 +618,9 @@ class Suggester(private val ctx: Context, private val user: UserData) {
                 val (w1, s1) = l; val (w2, s2) = r
                 val bg = contextBoost(null, w1, w2)
                 val minS = min(s1, s2)
-                if (minS < 4.6f && (bg <= 0.3f || minS < 3.9f)) continue
+                val bothLong = leftRaw.length >= 3 && rightRaw.length >= 3
+                val reqMin = if (bothLong) 4.0f else 4.6f
+                if (minS < reqMin && (bg <= 0.3f || minS < 3.7f)) continue
                 val sc = minS * 0.55f + max(s1, s2) * 0.45f + bg * 0.9f + (if (prevWord != null) contextBoost(null, prevWord, w1) * 0.35f else 0f) - SPLIT_TYPO_PENALTY
                 out += Suggestion("$w1 $w2", sc, 0.92f, isCompletion = false)
             }
@@ -769,8 +809,8 @@ class Suggester(private val ctx: Context, private val user: UserData) {
         const val COST_WEIGHT = 2.5f
         const val COMPLETION_MAX = 0.9f
         const val COMPLETION_PENALTY = 0.55f
-        const val SPLIT_PENALTY = 1.65f
-        const val SPLIT_TYPO_PENALTY = 2.05f
+        const val SPLIT_PENALTY = 1.45f
+        const val SPLIT_TYPO_PENALTY = 1.90f
 
         private val SINGLE_SPLIT_WORDS = setOf("a", "e", "o", "i", "é", "à")
         private val SPLIT_ACCENTS = mapOf(

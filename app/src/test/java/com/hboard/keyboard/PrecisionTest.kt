@@ -414,8 +414,18 @@ class PrecisionTest {
             assertTrue("modern PT-BR word '$modern' must stay unchanged, got '$out' [${cands.take(3).map { it.word }}]", out == modern)
         }
 
-        // 4. Accented PT-BR word splitting
-        for ((typed, want) in listOf("seraque" to "será que", "ateamanha" to "até amanhã", "cadevoce" to "cadê você")) {
+        // 4. Accented & everyday PT-BR word splitting (including missed space & bottom-row typo)
+        for ((typed, want) in listOf(
+            "seraque" to "será que",
+            "ateamanha" to "até amanhã",
+            "cadevoce" to "cadê você",
+            "muitosanos" to "muitos anos",
+            "muitosbanos" to "muitos anos",
+            "ficamjuntas" to "ficam juntas",
+            "variasvezes" to "várias vezes",
+            "proximasemana" to "próxima semana",
+            "todomundo" to "todo mundo",
+        )) {
             val (out, cands) = evalAuto(typed)
             assertTrue("expected $typed -> $want, got $out [${cands.take(4).map { it.word }}]", out == want)
         }
