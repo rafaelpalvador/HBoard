@@ -461,6 +461,7 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         var popupItems: List<String> = emptyList()
         var popupSel = 0
         var cursorAccum = 0f
+        var cursorMoved = false
         var deleteWords = 0
         var gesture = ArrayList<Pt>()
         var longPress: Runnable? = null
@@ -509,13 +510,15 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 // Rolling input: a new finger commits any key still held by another finger.
-                // Also cancels a short accidental swipe from the previous thumb during fast 2-thumb typing.
+                // Also cancels a short accidental swipe or unmoved space-cursor from the previous thumb.
                 for (o in pointers.values.toList()) {
                     if (o.mode == Mode.NORMAL) {
                         if (o.key?.code == Codes.SHIFT) { o.shiftUsed = true; cancelTimers(o) }
                         else { commit(o); o.mode = Mode.CONSUMED; o.showPreview = false; cancelTimers(o) }
                     } else if (o.mode == Mode.GESTURE && gestureMetrics(o.gesture).first < keyUnitW * 1.55f) {
                         trail.clear()
+                        commit(o); o.mode = Mode.CONSUMED; o.showPreview = false; cancelTimers(o)
+                    } else if (o.mode == Mode.SPACE_CURSOR && !o.cursorMoved) {
                         commit(o); o.mode = Mode.CONSUMED; o.showPreview = false; cancelTimers(o)
                     }
                 }
@@ -598,8 +601,12 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                     addGesturePoint(p)
                     invalidate(); return
                 }
-                if (k.kind == KeyKind.SPACE && prefs.spaceCursor && abs(dx) > keyUnitW * 0.4f) {
-                    p.mode = Mode.SPACE_CURSOR; cancelTimers(p); p.cursorAccum = p.downX; p.showPreview = false; onMove(p); invalidate(); return
+                val spaceCursorThresh = if (inTapBurst) keyUnitW * 1.15f else keyUnitW * 0.85f
+                if (k.kind == KeyKind.SPACE && prefs.spaceCursor && pointers.size == 1 &&
+                    abs(dx) > spaceCursorThresh && abs(dx) > abs(dy) * 1.5f
+                ) {
+                    p.mode = Mode.SPACE_CURSOR; cancelTimers(p); p.cursorAccum = p.x; p.cursorMoved = false; p.showPreview = false
+                    invalidate(); return
                 }
                 if (k.code == Codes.DELETE && prefs.deleteSwipe && dx < -keyUnitW * 0.6f) {
                     p.mode = Mode.DELETE_SWIPE; cancelTimers(p); p.deleteWords = 0; onMove(p); return
@@ -634,7 +641,12 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
             Mode.SPACE_CURSOR -> {
                 val step = keyUnitW * 0.42f
                 val steps = ((p.x - p.cursorAccum) / step).toInt()
-                if (steps != 0) { listener?.onCursorMove(steps); p.cursorAccum += steps * step; haptic(Haptics.Kind.TICK) }
+                if (steps != 0) {
+                    p.cursorMoved = true
+                    listener?.onCursorMove(steps)
+                    p.cursorAccum += steps * step
+                    haptic(Haptics.Kind.TICK)
+                }
             }
             Mode.DELETE_SWIPE -> {
                 val words = ((-dx - keyUnitW * 0.3f) / (keyUnitW * 0.9f)).toInt().coerceAtLeast(0)
@@ -668,6 +680,9 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 val s = p.popupItems.getOrNull(p.popupSel)
                 if (s != null) listener?.onKeyText(s, null, null, null)
             }
+            Mode.SPACE_CURSOR -> {
+                if (!p.cursorMoved) commit(p)
+            }
             Mode.DELETE_SWIPE -> listener?.onDeleteSwipe(p.deleteWords, true)
             Mode.GESTURE -> {
                 addGesturePoint(p)
@@ -693,7 +708,10 @@ class KeyboardView(context: Context, private val prefs: Prefs) : View(context) {
                 lastTapCommitTime = SystemClock.uptimeMillis()
                 listener?.onKeyText(k.text, k, Pt(p.corrX, p.corrY), Pt(p.downX, p.downY))
             }
-            KeyKind.SPACE -> listener?.onFunction(Codes.SPACE)
+            KeyKind.SPACE -> {
+                lastTapCommitTime = SystemClock.uptimeMillis()
+                listener?.onFunction(Codes.SPACE)
+            }
             else -> listener?.onFunction(k.code)
         }
     }
