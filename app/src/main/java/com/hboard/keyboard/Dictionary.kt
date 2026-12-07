@@ -4,25 +4,40 @@ import android.content.Context
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.text.Normalizer
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 
 object Chars {
-    private val baseCache = HashMap<Char, Char>()
+    private val baseCache = ConcurrentHashMap<Char, Char>()
+    private val latinBase = CharArray(256) { code ->
+        val c = code.toChar()
+        when {
+            c in 'a'..'z' -> c
+            c in 'A'..'Z' -> (code + 32).toChar()
+            code < 128 -> c
+            else -> {
+                val n = Normalizer.normalize(c.toString(), Normalizer.Form.NFD)
+                val b = n.firstOrNull { ch -> Character.getType(ch) != Character.NON_SPACING_MARK.toInt() } ?: c
+                b.lowercaseChar()
+            }
+        }
+    }
 
     /** "ã" -> "a", "ç" -> "c". Used to make correction accent-insensitive. */
     fun base(c: Char): Char {
-        if (c in 'a'..'z') return c
-        return baseCache.getOrPut(c) {
-            val n = Normalizer.normalize(c.toString(), Normalizer.Form.NFD)
-            val b = n.firstOrNull { Character.getType(it) != Character.NON_SPACING_MARK.toInt() } ?: c
+        val code = c.code
+        if (code < 256) return latinBase[code]
+        return baseCache.computeIfAbsent(c) {
+            val n = Normalizer.normalize(it.toString(), Normalizer.Form.NFD)
+            val b = n.firstOrNull { ch -> Character.getType(ch) != Character.NON_SPACING_MARK.toInt() } ?: it
             b.lowercaseChar()
         }
     }
 
     fun baseString(s: String): String {
         val sb = StringBuilder(s.length)
-        for (c in s) sb.append(base(c.lowercaseChar()))
+        for (c in s) sb.append(base(c))
         return sb.toString()
     }
 
@@ -77,11 +92,62 @@ class Trie(capacity: Int = 1 shl 18) {
         return node
     }
 
+    /** Finds all nodes reachable from [prefix] matching by base letter (so "fami" reaches "famí"). */
+    fun findAccentInsensitive(prefix: CharSequence): IntArray {
+        var cur = intArrayOf(0)
+        var curLen = 1
+        var nextBuf = IntArray(8)
+        for (idx in 0 until prefix.length) {
+            val target = Chars.base(prefix[idx])
+            var nextLen = 0
+            for (i in 0 until curLen) {
+                var k = firstChild[cur[i]]
+                while (k >= 0) {
+                    if (Chars.base(ch[k]) == target) {
+                        if (nextLen >= nextBuf.size) nextBuf = nextBuf.copyOf(nextBuf.size * 2)
+                        nextBuf[nextLen++] = k
+                    }
+                    k = next[k]
+                }
+            }
+            if (nextLen == 0) return IntArray(0)
+            val tmp = cur; cur = nextBuf; nextBuf = tmp; curLen = nextLen
+        }
+        return cur.copyOf(curLen)
+    }
+
     fun freqOf(word: String): Int { val n = find(word); return if (n < 0) 0 else freq[n] }
+
+    /** Orders every node's child list by descending maxFreq so branch-and-bound DFS finds top words first. */
+    fun sortChildrenByMaxFreq() {
+        val buf = IntArray(64)
+        for (node in 0 until size) {
+            var k = firstChild[node]
+            if (k < 0 || next[k] < 0) continue
+            var len = 0
+            var arr = buf
+            while (k >= 0) {
+                if (len >= arr.size) arr = arr.copyOf(arr.size * 2)
+                arr[len++] = k
+                k = next[k]
+            }
+            // Insertion sort descending by maxFreq (small branching factor: typically 2..28).
+            for (i in 1 until len) {
+                val cur = arr[i]; val f = maxFreq[cur]
+                var j = i - 1
+                while (j >= 0 && maxFreq[arr[j]] < f) { arr[j + 1] = arr[j]; j-- }
+                arr[j + 1] = cur
+            }
+            firstChild[node] = arr[0]
+            for (i in 0 until len - 1) next[arr[i]] = arr[i + 1]
+            next[arr[len - 1]] = -1
+        }
+    }
 }
 
 class LangDict(val lang: String) {
     val trie = Trie()
+    val lm = LanguageModel(lang)
     lateinit var words: Array<String>
     lateinit var freqs: IntArray
     /** For gesture typing: words indexed by (first base char, last base char). */
@@ -89,7 +155,10 @@ class LangDict(val lang: String) {
     /** Top frequent words, used as a fallback for predictions. */
     val top = ArrayList<String>()
 
-    fun load(ctx: Context) = loadFrom(ctx.assets.open("dict_$lang.txt"))
+    fun load(ctx: Context) {
+        loadFrom(ctx.assets.open("dict_$lang.txt"))
+        lm.load(ctx)
+    }
 
     fun loadFrom(input: java.io.InputStream) {
         val ws = ArrayList<String>(90000); val fs = ArrayList<Int>(90000)
@@ -102,12 +171,17 @@ class LangDict(val lang: String) {
                 trie.insert(w, f)
             }
         }
+        trie.sortChildrenByMaxFreq()
         words = ws.toTypedArray(); freqs = fs.toIntArray()
         val tmp = HashMap<Int, ArrayList<Int>>()
         for (i in words.indices) {
             val w = words[i]
-            if (w.length < 2 || w.contains('-') || w.contains('\'')) continue
-            val key = (Chars.base(w.first()).code shl 16) or Chars.base(w.last()).code
+            if (w.length < 2 || w.contains('-')) continue
+            // Allow contractions like "don't" / "it's" in swipe by indexing their first/last letters.
+            var firstC = '\u0000'; var lastC = '\u0000'
+            for (c in w) if (c != '\'') { if (firstC == '\u0000') firstC = c; lastC = c }
+            if (firstC == '\u0000' || lastC == '\u0000') continue
+            val key = (Chars.base(firstC).code shl 16) or Chars.base(lastC).code
             tmp.getOrPut(key) { ArrayList() }.add(i)
         }
         for ((k, v) in tmp) swipeIndex[k] = v.toIntArray()
@@ -148,23 +222,37 @@ class Suggester(private val ctx: Context, private val user: UserData) {
 
     fun noteWord(word: String) {
         val lw = word.lowercase()
-        val inLangs = dicts.filter { it.trie.freqOf(lw) > 0 }.map { it.lang }
-        if (inLangs.size != 1) return
+        if (dicts.size < 2) return
+        var bestLang: String? = null
+        var bestFreq = 0
+        var secondFreq = 0
+        for (d in dicts) {
+            val f = d.trie.freqOf(lw)
+            if (f > bestFreq) { secondFreq = bestFreq; bestFreq = f; bestLang = d.lang }
+            else if (f > secondFreq) { secondFreq = f }
+        }
+        if (bestLang == null || bestFreq <= 0) return
+        if (secondFreq > 0 && bestFreq - secondFreq < 100) return
         for (k in langUse.keys.toList()) langUse[k] = langUse[k]!! * 0.85f
-        langUse[inLangs[0]] = (langUse[inLangs[0]] ?: 0f) + 1f
+        langUse[bestLang] = (langUse[bestLang] ?: 0f) + 1f
+    }
+
+    fun langWeightPenalty(lang: String): Float {
+        if (dicts.size < 2) return 0f
+        val total = dicts.sumOf { (langUse[it.lang] ?: 0f).toDouble() }.toFloat() + 1.5f
+        val share = ((langUse[lang] ?: 0f) + if (lang == primaryLang) 0.95f else 0.18f) / total
+        return ((0.5f - share).coerceAtLeast(0f) * 2.5f).coerceAtMost(1.25f)
     }
 
     fun langPenalty(word: String): Float {
         if (dicts.size < 2) return 0f
-        val total = dicts.sumOf { (langUse[it.lang] ?: 0f).toDouble() }.toFloat() + 1.5f
-        var best = -1f
+        var best = Float.MAX_VALUE
         for (d in dicts) {
             if (d.trie.freqOf(word) <= 0) continue
-            val share = ((langUse[d.lang] ?: 0f) + if (d.lang == primaryLang) 0.75f else 0.375f) / total
-            if (share > best) best = share
+            val p = langWeightPenalty(d.lang)
+            if (p < best) best = p
         }
-        if (best < 0) return 0f
-        return ((0.5f - best).coerceAtLeast(0f) * 2.2f).coerceAtMost(1.0f)
+        return if (best == Float.MAX_VALUE) 0f else best
     }
 
     fun dictFreq(word: String): Int {
@@ -174,125 +262,336 @@ class Suggester(private val ctx: Context, private val user: UserData) {
         return best
     }
 
+    private fun bestDictScore(word: String): Float {
+        var best = -Float.MAX_VALUE
+        for (d in dicts) {
+            val f = d.trie.freqOf(word)
+            if (f > 0) best = max(best, f / 100f - langWeightPenalty(d.lang))
+        }
+        return if (best == -Float.MAX_VALUE) 0f else best
+    }
+
     fun isKnown(word: String): Boolean {
         val lw = word.lowercase()
         return dictFreq(lw) > 0 || user.isUserWord(lw)
     }
 
+    fun lmBigramBoost(prev: String, word: String): Float {
+        var best = 0f
+        for (d in dicts) best = max(best, d.lm.bigramBoost(prev, word) * (1f - langWeightPenalty(d.lang) * 0.5f))
+        return best
+    }
+
+    fun lmTrigramBoost(prev2: String, prev1: String, word: String): Float {
+        var best = 0f
+        for (d in dicts) best = max(best, d.lm.trigramBoost(prev2, prev1, word) * (1f - langWeightPenalty(d.lang) * 0.5f))
+        return best
+    }
+
+    fun contextBoost(prev2: String?, prev1: String?, word: String): Float {
+        if (prev1 == null) return 0f
+        var b = user.bigramBoost(prev1, word) + lmBigramBoost(prev1, word)
+        if (prev2 != null) b += lmTrigramBoost(prev2, prev1, word)
+        return b.coerceAtMost(2.6f)
+    }
+
     /** Relative likelihood of each next char after [prefix], used to resize touch targets dynamically. */
-    fun nextCharWeights(prefix: String): Map<Char, Float> {
+    fun nextCharWeights(prefix: String, prevWord: String? = null, prev2: String? = null): Map<Char, Float> {
         val out = HashMap<Char, Float>()
         val lp = prefix.lowercase()
         for (d in dicts) {
-            val node = d.trie.find(lp); if (node < 0) continue
-            var k = d.trie.firstChild[node]
-            while (k >= 0) {
-                val b = Chars.base(d.trie.ch[k])
-                val v = d.trie.maxFreq[k] / 100f
-                if ((out[b] ?: -1f) < v) out[b] = v
-                k = d.trie.next[k]
+            val penalty = langWeightPenalty(d.lang)
+            val nodes = d.trie.findAccentInsensitive(lp)
+            for (node in nodes) {
+                var k = d.trie.firstChild[node]
+                while (k >= 0) {
+                    val ch = d.trie.ch[k]
+                    val b = Chars.base(ch)
+                    val v = d.trie.maxFreq[k] / 100f - penalty
+                    if ((out[b] ?: -Float.MAX_VALUE) < v) out[b] = v
+                    if (ch == 'ç' && (out['ç'] ?: -Float.MAX_VALUE) < v) out['ç'] = v
+                    k = d.trie.next[k]
+                }
+            }
+        }
+        // Context-aware adaptive hitbox: boost letters of likely next words given prevWord/prev2.
+        if (prevWord != null && lp.length <= 2) {
+            val baseLp = Chars.baseString(lp)
+            for (pred in predictNext(prevWord, prev2, 6)) {
+                val firstTok = pred.substringBefore(' ')
+                if (firstTok.length > lp.length && Chars.baseString(firstTok).startsWith(baseLp)) {
+                    val ch = firstTok[lp.length]
+                    val b = Chars.base(ch)
+                    out[b] = max(out[b] ?: 0f, 6.2f)
+                    if (ch == 'ç') out['ç'] = max(out['ç'] ?: 0f, 6.2f)
+                }
             }
         }
         for ((w, _) in user.userWordsWithPrefix(lp)) {
-            if (w.length > lp.length) { val b = Chars.base(w[lp.length]); out[b] = max(out[b] ?: 0f, 5f) }
+            if (w.length > lp.length) {
+                val ch = w[lp.length]
+                val b = Chars.base(ch)
+                out[b] = max(out[b] ?: 0f, 5f)
+                if (ch == 'ç') out['ç'] = max(out['ç'] ?: 0f, 5f)
+            }
         }
         return out
     }
 
     private class Collector(val limit: Int) {
         val best = HashMap<String, Suggestion>()
+        private val topScores = FloatArray(limit) { -Float.MAX_VALUE }
+        private var nonCompCount = 0
+        var cutoff = -Float.MAX_VALUE
+            private set
+
         fun add(s: Suggestion) {
             val prev = best[s.word]
-            if (prev == null || prev.score < s.score) best[s.word] = s
+            if (prev != null && prev.score >= s.score) return
+            best[s.word] = s
+            if (!s.isCompletion && s.score > cutoff) {
+                if (prev == null || prev.isCompletion) {
+                    if (nonCompCount < limit) {
+                        topScores[nonCompCount++] = s.score
+                        if (nonCompCount == limit) recomputeCutoff()
+                    } else {
+                        replaceMin(s.score)
+                    }
+                } else {
+                    // Updated existing entry; refresh conservatively if full.
+                    if (nonCompCount == limit) replaceMin(s.score)
+                }
+            }
+        }
+
+        private fun replaceMin(v: Float) {
+            var minIdx = 0; var minV = topScores[0]
+            for (i in 1 until limit) if (topScores[i] < minV) { minV = topScores[i]; minIdx = i }
+            if (v > minV) { topScores[minIdx] = v; recomputeCutoff() }
+        }
+
+        private fun recomputeCutoff() {
+            var m = topScores[0]
+            for (i in 1 until limit) if (topScores[i] < m) m = topScores[i]
+            cutoff = m
         }
     }
 
     /**
-     * Core correction + completion search. [input] is the lowercase typed word.
+     * Core correction + completion + word-split search. [input] is the lowercase typed word.
      * Returns candidates sorted by score, best first.
      */
-    fun suggest(input: String, spatial: SpatialCost, prevWord: String?, aggressive: Boolean): List<Suggestion> {
+    fun suggest(
+        input: String,
+        spatial: SpatialCost,
+        prevWord: String?,
+        aggressive: Boolean,
+        prev2: String? = null,
+        allowSplit: Boolean = true,
+    ): List<Suggestion> {
         if (input.isEmpty()) return emptyList()
         val n = input.length
         val inp = input.toCharArray()
+        val baseInp = CharArray(n) { Chars.base(inp[it]) }
+        val isDoubleInp = BooleanArray(n) { it > 0 && inp[it] == inp[it - 1] }
+        val subCache = FloatArray(n * 256) { -1f }
         val maxCost = when {
             n <= 1 -> 0.6f
             n <= 3 -> 1.25f
             n <= 5 -> 1.9f
-            else -> 2.5f
+            n <= 7 -> 2.35f
+            n <= 10 -> 2.65f
+            else -> 2.95f
         } + if (aggressive) 0.4f else 0f
-        val col = Collector(24)
+        val col = Collector(8)
         val prefixNodes = ArrayList<Triple<LangDict, Int, Pair<String, Float>>>()
+        val maxDepth = min(n + 3, 28)
+        val dpRows = Array(maxDepth + 2) { FloatArray(n + 1) }
+        val maxCtx = if (prevWord == null) 1.2f else 2.8f
 
         for (d in dicts) {
             val t = d.trie
-            val row0 = FloatArray(n + 1) { it * EXTRA }
-            val sb = StringBuilder()
-            fun dfs(node: Int, depth: Int, prev: FloatArray, prevPrev: FloatArray?, prevChar: Char) {
+            val lp = langWeightPenalty(d.lang)
+            val row0 = dpRows[0]
+            row0[0] = 0f
+            for (j in 1..n) row0[j] = FIRST_CHAR_DEL + j * EXTRA
+            val sb = StringBuilder(maxDepth + 2)
+            fun dfs(node: Int, depth: Int, prevChar: Char, basePrev: Char, prevMin: Float, prevPrevMin: Float) {
+                if (depth >= maxDepth) return
+                val prev = dpRows[depth]
+                val prevPrev = if (depth > 0) dpRows[depth - 1] else null
+                val row = dpRows[depth + 1]
+                val lbCost = if (depth > 0 && prevPrevMin + TRANSPOSE < prevMin) prevPrevMin + TRANSPOSE else prevMin
+                val canBreakByFreq = lbCost > COMPLETION_MAX
+                val freqBaseOffset = -lbCost * COST_WEIGHT - lp + maxCtx
                 var k = t.firstChild[node]
                 while (k >= 0) {
+                    if (canBreakByFreq && t.maxFreq[k] / 100f + freqBaseOffset < col.cutoff) {
+                        // Children are ordered by descending maxFreq; no remaining sibling can beat cutoff.
+                        break
+                    }
                     val c = t.ch[k]
-                    val row = FloatArray(n + 1)
-                    row[0] = prev[0] + OMIT
+                    val cCode = c.code
+                    val baseC = Chars.base(c)
+                    val omitCost = when {
+                        c == '\'' -> OMIT_APOS
+                        depth > 0 && c == prevChar -> OMIT_DOUBLE
+                        depth > 0 && isVowel(baseC) -> OMIT_VOWEL
+                        else -> OMIT
+                    }
+                    row[0] = prev[0] + omitCost
                     var rowMin = row[0]
                     for (j in 1..n) {
-                        val extraCost = if (j >= 2 && inp[j - 1] == inp[j - 2]) EXTRA_DOUBLE else EXTRA
-                        var v = min(prev[j] + OMIT, row[j - 1] + extraCost)
-                        val sub = if (inp[j - 1] == c) 0f else spatial.cost(j - 1, c)
-                        v = min(v, prev[j - 1] + sub)
-                        if (prevPrev != null && j >= 2 && c == inp[j - 2] && prevChar == inp[j - 1]) v = min(v, prevPrev[j - 2] + TRANSPOSE)
+                        val jm1 = j - 1
+                        val extraCost = if (isDoubleInp[jm1]) EXTRA_DOUBLE else EXTRA
+                        var v = min(prev[j] + omitCost, row[jm1] + extraCost)
+                        val sub = if (inp[jm1] == c) 0f else if (cCode < 256) {
+                            val idx = (jm1 shl 8) or cCode
+                            var sc = subCache[idx]
+                            if (sc < 0f) {
+                                sc = spatial.cost(jm1, c)
+                                subCache[idx] = sc
+                            }
+                            sc
+                        } else spatial.cost(jm1, c)
+                        val sv = prev[jm1] + sub
+                        if (sv < v) v = sv
+                        if (prevPrev != null && j >= 2 && baseC == baseInp[j - 2] && basePrev == baseInp[jm1]) {
+                            val accentPen = (if (c != inp[j - 2]) 0.06f else 0f) + (if (prevChar != inp[jm1]) 0.06f else 0f)
+                            val tv = prevPrev[j - 2] + TRANSPOSE + accentPen
+                            if (tv < v) v = tv
+                        }
                         row[j] = v
                         if (v < rowMin) rowMin = v
                     }
                     if (rowMin <= maxCost) {
-                        sb.append(c)
-                        val f = t.freq[k]
-                        if (f > 0 && row[n] <= maxCost) {
-                            col.add(score(sb.toString(), f, row[n], prevWord, false))
+                        val canComplete = depth + 1 >= n && row[n] <= COMPLETION_MAX && t.maxFreq[k] > 0 && depth + 1 < 24
+                        val mayReachCompletion = depth < n && rowMin <= COMPLETION_MAX
+                        val upper = t.maxFreq[k] / 100f - rowMin * COST_WEIGHT - lp + maxCtx
+                        if (canComplete || mayReachCompletion || upper >= col.cutoff) {
+                            sb.append(c)
+                            val f = t.freq[k]
+                            if (f > 0 && row[n] <= maxCost) {
+                                var endCost = row[n]
+                                if (n <= 5 && sb.length <= n - 2) endCost += SHORT_DEL_PENALTY
+                                if (endCost <= maxCost) {
+                                    col.add(score(sb.toString(), f, endCost, prevWord, prev2, false, lp))
+                                }
+                            }
+                            if (canComplete) {
+                                prefixNodes += Triple(d, k, sb.toString() to row[n])
+                            }
+                            dfs(k, depth + 1, c, baseC, rowMin, prevMin)
+                            sb.setLength(sb.length - 1)
                         }
-                        if (depth + 1 >= n && row[n] <= COMPLETION_MAX && t.maxFreq[k] > 0 && sb.length < 24) {
-                            prefixNodes += Triple(d, k, sb.toString() to row[n])
-                        }
-                        dfs(k, depth + 1, row, prev, c)
-                        sb.setLength(sb.length - 1)
                     }
                     k = t.next[k]
                 }
             }
-            dfs(0, 0, row0, null, ' ')
+            dfs(0, 0, ' ', ' ', 0f, 0f)
         }
 
         // Completions: best words below each well-matched prefix node.
-        prefixNodes.sortByDescending { it.first.trie.maxFreq[it.second] / 100f - it.third.second * 2f }
+        prefixNodes.sortByDescending { it.first.trie.maxFreq[it.second] / 100f - langWeightPenalty(it.first.lang) - it.third.second * 2f }
         for ((d, node, pc) in prefixNodes.take(8)) {
+            val lp = langWeightPenalty(d.lang)
             for ((w, f) in topInSubtree(d.trie, node, pc.first, 3)) {
                 if (w.length <= n) continue
                 val extra = (w.length - n).coerceAtMost(8)
-                val s = score(w, f, pc.second, prevWord, true)
+                val s = score(w, f, pc.second, prevWord, prev2, true, lp)
                 col.add(s.copy(score = s.score - COMPLETION_PENALTY - extra * 0.04f))
             }
         }
 
         // User-learned words (small set, linear scan).
+        val baseInput = Chars.baseString(input)
         for ((w, cnt) in user.userWordsNear(input)) {
             if (dictFreq(w) > 0) continue  // dictionary words are already found (and boosted) via the trie
             val c = weightedDistance(inp, w, spatial)
             val f = (450 + min(cnt, 20) * 10)
-            if (c <= maxCost) col.add(score(w, f, c, prevWord, false).copy(fromUser = true))
-            else if (w.startsWith(input) && w.length > n) {
-                col.add(score(w, f, 0f, prevWord, true).copy(score = score(w, f, 0f, prevWord, true).score - COMPLETION_PENALTY, fromUser = true))
+            if (c <= maxCost) col.add(score(w, f, c, prevWord, prev2, false, 0f).copy(fromUser = true))
+            else if (w.length > n && Chars.baseString(w).startsWith(baseInput)) {
+                val extra = (w.length - n).coerceAtMost(8)
+                val s = score(w, f, 0f, prevWord, prev2, true, 0f)
+                col.add(s.copy(score = s.score - COMPLETION_PENALTY - extra * 0.04f, fromUser = true))
+            }
+        }
+
+        // Missed-space / bottom-row space-typo word splitting ("tudobem" -> "tudo bem", "tudovbem" -> "tudo bem").
+        if (allowSplit && n >= 4 && !input.contains(' ') && !input.contains('-') && !input.contains('\'')) {
+            val bestExact = col.best.values.filter { !it.isCompletion }.maxByOrNull { it.score }
+            if (dictFreq(input) < RARE && (bestExact == null || bestExact.cost > 1.05f)) {
+                for (split in findWordSplits(input, prevWord)) col.add(split)
             }
         }
 
         return col.best.values.filter { !user.isBlocked(it.word) }
-            .map { if (it.fromUser) it else it.copy(score = it.score - langPenalty(it.word)) }
             .sortedByDescending { it.score }.take(12)
     }
 
-    private fun score(word: String, f: Int, cost: Float, prevWord: String?, completion: Boolean): Suggestion {
-        var s = f / 100f - cost * COST_WEIGHT
+    /** Resolves an unaccented token to its best accented dictionary form if strictly dominant. */
+    private fun resolveWordForSplit(tok: String): Pair<String, Float>? {
+        var bestWord: String? = null
+        var bestScore = -Float.MAX_VALUE
+        for (d in dicts) {
+            val lp = langWeightPenalty(d.lang)
+            val exactF = d.trie.freqOf(tok)
+            if (exactF > 0) {
+                val s = exactF / 100f - lp
+                if (s > bestScore) { bestScore = s; bestWord = tok }
+            }
+        }
+        // Check common accented variants directly for fast O(1) resolution in splits.
+        val acc = SPLIT_ACCENTS[tok]
+        if (acc != null) {
+            val s = bestDictScore(acc)
+            if (s > bestScore) { bestScore = s; bestWord = acc }
+        }
+        return if (bestWord != null && bestScore > 0f) bestWord to bestScore else null
+    }
+
+    private fun findWordSplits(input: String, prevWord: String?): List<Suggestion> {
+        val n = input.length
+        val out = ArrayList<Suggestion>(4)
+        // 1. Direct missed space: "tudobem" -> "tudo bem"
+        for (k in 1 until n) {
+            val leftRaw = input.substring(0, k)
+            val rightRaw = input.substring(k)
+            val oneChar = leftRaw.length == 1 || rightRaw.length == 1
+            if ((leftRaw.length == 1 && leftRaw !in SINGLE_SPLIT_WORDS) || (rightRaw.length == 1 && rightRaw !in SINGLE_SPLIT_WORDS)) continue
+            val l = resolveWordForSplit(leftRaw) ?: continue
+            val r = resolveWordForSplit(rightRaw) ?: continue
+            val (w1, s1) = l; val (w2, s2) = r
+            val bg = contextBoost(null, w1, w2)
+            val minS = min(s1, s2)
+            if (oneChar && (minS < 5.0f || bg <= 0.2f)) continue
+            if (minS < 4.5f && (bg <= 0.2f || minS < 3.6f)) continue
+            val sc = minS * 0.55f + max(s1, s2) * 0.45f + bg * 0.85f + (if (prevWord != null) contextBoost(null, prevWord, w1) * 0.35f else 0f) - SPLIT_PENALTY
+            out += Suggestion("$w1 $w2", sc, 0.72f, isCompletion = false)
+        }
+        // 2. Bottom-row letter hit instead of spacebar ("tudovbem" -> "tudo bem", "naobsei" -> "não sei")
+        if (n >= 5) {
+            for (k in 2 until n - 1) {
+                if (input[k] !in "cvbnm") continue
+                val leftRaw = input.substring(0, k)
+                val rightRaw = input.substring(k + 1)
+                val l = resolveWordForSplit(leftRaw) ?: continue
+                val r = resolveWordForSplit(rightRaw) ?: continue
+                val (w1, s1) = l; val (w2, s2) = r
+                val bg = contextBoost(null, w1, w2)
+                val minS = min(s1, s2)
+                if (minS < 4.6f && (bg <= 0.3f || minS < 3.9f)) continue
+                val sc = minS * 0.55f + max(s1, s2) * 0.45f + bg * 0.9f + (if (prevWord != null) contextBoost(null, prevWord, w1) * 0.35f else 0f) - SPLIT_TYPO_PENALTY
+                out += Suggestion("$w1 $w2", sc, 0.92f, isCompletion = false)
+            }
+        }
+        return out
+    }
+
+    private fun score(word: String, f: Int, cost: Float, prevWord: String?, prev2: String?, completion: Boolean, langPen: Float = 0f): Suggestion {
+        var s = f / 100f - cost * COST_WEIGHT - langPen
         s += user.unigramBoost(word)
-        if (prevWord != null) s += user.bigramBoost(prevWord, word)
+        if (prevWord != null) s += contextBoost(prev2, prevWord, word)
         return Suggestion(word, s, cost, completion)
     }
 
@@ -316,15 +615,26 @@ class Suggester(private val ctx: Context, private val user: UserData) {
     /** Full weighted Damerau-Levenshtein between typed input and a word (for small word sets). */
     fun weightedDistance(inp: CharArray, word: String, spatial: SpatialCost): Float {
         val n = inp.size; val m = word.length
-        var pp = FloatArray(n + 1); var p = FloatArray(n + 1) { it * EXTRA }; var r = FloatArray(n + 1)
+        var pp = FloatArray(n + 1)
+        var p = FloatArray(n + 1) { if (it == 0) 0f else FIRST_CHAR_DEL + it * EXTRA }
+        var r = FloatArray(n + 1)
         for (i in 1..m) {
             val c = word[i - 1]
-            r[0] = p[0] + OMIT
+            val omitCost = when {
+                c == '\'' -> OMIT_APOS
+                i >= 2 && c == word[i - 2] -> OMIT_DOUBLE
+                i >= 2 && isVowel(Chars.base(c)) -> OMIT_VOWEL
+                else -> OMIT
+            }
+            r[0] = p[0] + omitCost
             for (j in 1..n) {
                 val extraCost = if (j >= 2 && inp[j - 1] == inp[j - 2]) EXTRA_DOUBLE else EXTRA
-                var v = min(p[j] + OMIT, r[j - 1] + extraCost)
+                var v = min(p[j] + omitCost, r[j - 1] + extraCost)
                 v = min(v, p[j - 1] + if (inp[j - 1] == c) 0f else spatial.cost(j - 1, c))
-                if (i >= 2 && j >= 2 && c == inp[j - 2] && word[i - 2] == inp[j - 1]) v = min(v, pp[j - 2] + TRANSPOSE)
+                if (i >= 2 && j >= 2 && Chars.base(c) == Chars.base(inp[j - 2]) && Chars.base(word[i - 2]) == Chars.base(inp[j - 1])) {
+                    val accentPen = (if (c != inp[j - 2]) 0.06f else 0f) + (if (word[i - 2] != inp[j - 1]) 0.06f else 0f)
+                    v = min(v, pp[j - 2] + TRANSPOSE + accentPen)
+                }
                 r[j] = v
             }
             val t = pp; pp = p; p = r; r = t
@@ -332,52 +642,154 @@ class Suggester(private val ctx: Context, private val user: UserData) {
         return p[n]
     }
 
-    fun predictNext(prevWord: String, prev2: String?): List<String> {
-        val out = LinkedHashSet<String>()
-        if (prev2 != null) out += user.trigramFollowers(prev2, prevWord, 3)
-        out += user.bigramFollowers(prevWord, 6)
-        return out.filter { !user.isBlocked(it) }.take(3)
+    /**
+     * Predicts the next words (and Smart Compose multi-word phrases) blending personal history
+     * ([UserData]) with the pre-trained [LanguageModel]s.
+     */
+    fun predictNext(prevWord: String, prev2: String?, limit: Int = 3): List<String> {
+        val scores = HashMap<String, Float>()
+        fun add(cand: String, s: Float) {
+            if (user.isBlocked(cand)) return
+            scores[cand] = max(scores[cand] ?: -Float.MAX_VALUE, s)
+        }
+        val p1 = prevWord.lowercase()
+        val p2 = prev2?.lowercase()
+        // 1. User learned sequences (highest weight so personal habits always win)
+        if (p2 != null) {
+            user.trigramFollowers(p2, p1, 4).forEachIndexed { idx, w -> add(w, 3.2f - idx * 0.25f) }
+        }
+        user.bigramFollowers(p1, 8).forEachIndexed { idx, w -> add(w, 2.3f - idx * 0.18f) }
+
+        // 2. Pre-trained LanguageModel (trigrams, bigrams, and Smart Compose phrases)
+        for (d in dicts) {
+            val langMul = 1f - langWeightPenalty(d.lang) * 0.55f
+            if (p2 != null) {
+                for ((w, s) in d.lm.trigramFollowers(p2, p1, 4)) add(w, (s + 0.55f) * langMul)
+            }
+            for ((w, s) in d.lm.bigramFollowers(p1, 8)) add(w, s * langMul)
+            for ((ph, s) in d.lm.phraseFollowers(p1, 2)) add(ph, (s - 0.15f) * langMul)
+        }
+
+        return scores.entries.sortedByDescending { it.value }.map { it.key }.take(limit)
+    }
+
+    /**
+     * Sentence-level retroactive disambiguation: after committing [nextWord], checks whether the
+     * previous ambiguous word [orig] (preceded by [prev2]) has a sibling that fits the full
+     * context (e.g. "ele esta aqui" -> "está", "isso e muito" -> "é", "your welcome" -> "you're").
+     */
+    fun retroCorrection(prev2: String?, orig: String, nextWord: String): String? {
+        val lo = orig.lowercase()
+        val ln = nextWord.lowercase()
+        val alts = LanguageModel.AMBIGUOUS[lo] ?: return null
+        val p2 = prev2?.lowercase()
+        fun eval(cand: String): Float {
+            var s = contextBoost(null, cand, ln)
+            if (p2 != null) {
+                s += contextBoost(null, p2, cand) * 0.9f
+                s += lmTrigramBoost(p2, cand, ln) * 1.1f
+            }
+            return s
+        }
+        val origScore = eval(lo)
+        var bestAlt: String? = null
+        var bestScore = origScore
+        for (alt in alts) {
+            if (user.isBlocked(alt)) continue
+            val s = eval(alt)
+            if (s > bestScore) { bestScore = s; bestAlt = alt }
+        }
+        if (bestAlt != null && bestScore >= 1.25f && bestScore - origScore >= 1.10f) return bestAlt
+        return null
     }
 
     /** Accept the word even though it is not in a dictionary? */
     fun isValidTyped(word: String) = isKnown(word)
 
     /** Pick a word to autocorrect to, or null. */
-    fun autocorrectChoice(typed: String, cands: List<Suggestion>, level: String): Suggestion? {
+    fun autocorrectChoice(typed: String, cands: List<Suggestion>, level: String, prevWord: String? = null, prev2: String? = null): Suggestion? {
         if (level == "off" || cands.isEmpty() || typed.length < 2 && level != "aggressive") return null
         val lt = typed.lowercase()
         val best = cands.firstOrNull { !it.isCompletion } ?: return null
         if (best.word == lt) return null
+        // Protect exact accent-only matches (e.g. "aco" -> "aço" must not be stolen by deletion "ao").
+        val baseLt = Chars.baseString(lt)
+        val accentTwin = cands.firstOrNull { !it.isCompletion && it.word.length == lt.length && Chars.baseString(it.word) == baseLt && it.cost <= 0.25f }
+        if (accentTwin != null && best.word != accentTwin.word && best.cost >= 0.5f && dictFreq(accentTwin.word) >= RARE) {
+            return accentTwin
+        }
         val typedFreq = dictFreq(lt)
         val typedValid = typedFreq > 0 || user.isUserWord(lt)
         if (typedValid) {
             if (user.isUserWord(lt) && user.userWordCount(lt) >= 3) return null
-            val typedScore = typedFreq / 100f + user.unigramBoost(lt)
+            var typedScore = bestDictScore(lt) + user.unigramBoost(lt)
+            if (prevWord != null) typedScore += contextBoost(prev2, prevWord, lt)
             // Fix missing accents when the accented form is clearly more common ("nao" -> "não").
-            val accentOnly = Chars.baseString(best.word) == Chars.baseString(lt) && best.word.length == lt.length
+            val accentOnly = Chars.baseString(best.word) == baseLt && best.word.length == lt.length
             if (accentOnly && best.score > typedScore + 0.5f) return best
             // A rare dictionary entry that is far more likely a typo of a common word ("teh" -> "the").
             if (typedFreq < RARE && best.cost <= 1.0f && best.score - typedScore > 1.6f) return best
             return null
         }
-        val second = cands.getOrNull(1)
+        val second = cands.firstOrNull { !it.isCompletion && it.word != best.word }
         val margin = if (second != null) best.score - second.score else 9f
-        val maxCost = when (level) { "aggressive" -> 2.6f; else -> if (lt.length <= 3) 1.1f else 2.0f }
+        val maxCost = when (level) {
+            "aggressive" -> when { lt.length <= 3 -> 1.4f; lt.length <= 6 -> 2.6f; else -> 3.3f }
+            else -> when { lt.length <= 3 -> 1.1f; lt.length <= 6 -> 2.0f; lt.length <= 9 -> 2.45f; else -> 2.95f }
+        }
         if (best.cost > maxCost) return null
         // Ambiguous short words need a clear winner.
         if (lt.length <= 3 && margin < 0.25f && best.cost > 0.3f) return null
-        if (best.score < 1.5f) return null
+        // Long Portuguese/English words have lower unigram zipf frequencies, so scale minScore with length
+        // while requiring a decisive margin whenever score < 1.5f.
+        val minScore = when {
+            lt.length <= 4 -> 1.5f
+            lt.length <= 6 -> 0.5f
+            lt.length <= 9 -> -0.6f
+            else -> -2.0f
+        }
+        if (best.score < minScore) return null
+        if (best.score < 1.5f && margin < 0.65f) return null
         return best
     }
 
+    private fun isVowel(b: Char) = b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u'
+
     companion object {
         const val RARE = 330              // zipf 3.3: below this a "valid" typed word may still be a typo
-        const val OMIT = 0.85f            // user skipped a letter
+        const val OMIT = 0.85f            // user skipped a consonant
+        const val OMIT_VOWEL = 0.68f      // user skipped an interior vowel ("tdo" -> "tudo", "qdo" -> "quando")
+        const val OMIT_DOUBLE = 0.35f     // user skipped one letter of a double ("helo" -> "hello", "corer" -> "correr")
+        const val OMIT_APOS = 0.12f       // user skipped apostrophe in contraction ("dont" -> "don't")
         const val EXTRA = 0.9f            // user typed an extra letter
         const val EXTRA_DOUBLE = 0.35f    // extra repeated letter ("boom" -> "bom")
+        const val FIRST_CHAR_DEL = 0.30f  // deleting the very first char ("tdo" -> "do") is much rarer than interior edits
+        const val SHORT_DEL_PENALTY = 0.48f // discourage deleting 2+ letters from short words ("tppo" -> "to")
         const val TRANSPOSE = 0.55f
         const val COST_WEIGHT = 2.5f
         const val COMPLETION_MAX = 0.9f
         const val COMPLETION_PENALTY = 0.55f
+        const val SPLIT_PENALTY = 1.65f
+        const val SPLIT_TYPO_PENALTY = 2.05f
+
+        private val SINGLE_SPLIT_WORDS = setOf("a", "e", "o", "i", "é", "à")
+        private val SPLIT_ACCENTS = mapOf(
+            "nao" to "não", "voce" to "você", "voces" to "vocês", "tambem" to "também",
+            "entao" to "então", "amanha" to "amanhã", "ja" to "já", "so" to "só",
+            "ate" to "até", "sao" to "são", "estao" to "estão", "ha" to "há", "tao" to "tão",
+            "alguem" to "alguém", "ninguem" to "ninguém", "porem" to "porém", "alem" to "além",
+            "esta" to "está", "ta" to "tá", "to" to "tô", "la" to "lá", "ca" to "cá",
+            "pe" to "pé", "fe" to "fé", "ne" to "né", "va" to "vá", "ve" to "vê",
+            "sera" to "será", "cade" to "cadê", "ai" to "aí", "dai" to "daí",
+            "atras" to "atrás", "atraves" to "através", "facil" to "fácil", "dificil" to "difícil",
+            "rapido" to "rápido", "proximo" to "próximo", "ultimo" to "último", "unico" to "único",
+            "otimo" to "ótimo", "serio" to "sério", "obvio" to "óbvio", "sabado" to "sábado",
+            "cafe" to "café", "agua" to "água", "familia" to "família", "musica" to "música",
+            "video" to "vídeo", "numero" to "número", "irmao" to "irmão", "mae" to "mãe",
+            "coracao" to "coração", "atencao" to "atenção", "informacao" to "informação",
+            "situacao" to "situação", "solucao" to "solução", "decisao" to "decisão",
+            "opiniao" to "opinião", "questao" to "questão", "razao" to "razão",
+            "reuniao" to "reunião", "educacao" to "educação", "negocio" to "negócio",
+        )
     }
 }

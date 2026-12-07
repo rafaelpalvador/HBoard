@@ -17,7 +17,10 @@
         <SwitchPreferenceCompat app:key="adaptive_hitbox" app:title="Teclas inteligentes" app:summary="Aumenta a área das letras mais prováveis enquanto você digita (toques na borda vão para a letra certa)" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="touch_learning" app:title="Aprender seu jeito de tocar" app:summary="Corrige automaticamente o desvio dos seus dedos em cada tecla" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="suggestions" app:title="Mostrar sugestões" app:defaultValue="true" app:iconSpaceReserved="false" />
-        <SwitchPreferenceCompat app:key="next_word" app:title="Prever a próxima palavra" app:summary="Aprende as sequências de palavras que você usa" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="next_word" app:title="Prever a próxima palavra" app:summary="Combina modelo contextual pré-treinado com seu estilo de escrita" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="split_words" app:title="Corrigir espaço esquecido" app:summary="Separa palavras coladas automaticamente (ex.: &quot;tudobem&quot; → &quot;tudo bem&quot;)" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="retro_correct" app:title="Correção contextual da frase" app:summary="Ajusta a palavra anterior quando a próxima deixa claro o sentido (ex.: &quot;ele esta aqui&quot; → &quot;ele está aqui&quot;)" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="emoji_suggest" app:title="Sugerir emojis ao digitar" app:summary="Mostra o emoji correspondente na barra de sugestões (ex.: coração → ❤️)" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="learn_words" app:title="Aprender palavras novas" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="undo_autocorrect" app:title="Desfazer correção com ⌫" app:summary="Apagar logo após uma correção restaura o que você digitou" app:defaultValue="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="auto_caps" app:title="Maiúscula automática" app:defaultValue="true" app:iconSpaceReserved="false" />

@@ -28,34 +28,39 @@ object GeminiClient {
                 val m = URLEncoder.encode(model, "UTF-8")
                 val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
                 val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.connectTimeout = 15000; conn.readTimeout = 60000
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                conn.setRequestProperty("x-goog-api-key", key)
-                val body = JSONObject().apply {
-                    put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-                    put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-                    put("generationConfig", JSONObject().put("temperature", 0.4))
+                try {
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 15000; conn.readTimeout = 60000
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    conn.setRequestProperty("x-goog-api-key", key)
+                    val body = JSONObject().apply {
+                        put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+                        put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                        put("generationConfig", JSONObject().put("temperature", 0.4))
+                    }
+                    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val txt = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    if (code !in 200..299) {
+                        val msg = try { JSONObject(txt).getJSONObject("error").getString("message") } catch (_: Exception) { txt.take(300) }
+                        throw RuntimeException(when (code) {
+                            400 -> "Pedido inválido ou chave incorreta: $msg"
+                            401, 403 -> "Chave de API sem permissão: $msg"
+                            404 -> "Modelo \"$model\" não encontrado. Ajuste o modelo nas configurações."
+                            429 -> "Limite de uso atingido. Tente novamente em instantes."
+                            else -> "Erro $code: $msg"
+                        })
+                    }
+                    val json = JSONObject(txt)
+                    val cands = json.optJSONArray("candidates")
+                    val parts = if (cands != null && cands.length() > 0) cands.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") else null
+                    if (parts == null || parts.length() == 0) throw RuntimeException("Resposta vazia (conteúdo bloqueado?)")
+                    buildString { for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty()) }.trim()
+                } finally {
+                    conn.disconnect()
                 }
-                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val txt = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                if (code !in 200..299) {
-                    val msg = try { JSONObject(txt).getJSONObject("error").getString("message") } catch (_: Exception) { txt.take(300) }
-                    throw RuntimeException(when (code) {
-                        400 -> "Pedido inválido ou chave incorreta: $msg"
-                        401, 403 -> "Chave de API sem permissão: $msg"
-                        404 -> "Modelo \"$model\" não encontrado. Ajuste o modelo nas configurações."
-                        429 -> "Limite de uso atingido. Tente novamente em instantes."
-                        else -> "Erro $code: $msg"
-                    })
-                }
-                val json = JSONObject(txt)
-                val cands = json.optJSONArray("candidates") ?: throw RuntimeException("Resposta vazia (conteúdo bloqueado?)")
-                val parts = cands.getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-                buildString { for (i in 0 until parts.length()) append(parts.getJSONObject(i).optString("text")) }.trim()
             }
             main.post { cb(res) }
         }.start()

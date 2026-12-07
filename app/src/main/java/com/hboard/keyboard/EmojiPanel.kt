@@ -16,23 +16,69 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
 
-class EmojiEntry(val group: Int, val emoji: String, val skins: List<String>, val keywords: String)
+class EmojiEntry(val group: Int, val emoji: String, val skins: List<String>, val keywords: String, val normKeywords: String = Chars.baseString(keywords))
 
 object EmojiData {
     @Volatile var entries: List<EmojiEntry> = emptyList()
     val groupNames = listOf("Rostos e emoções", "Pessoas", "", "Animais e natureza", "Comidas e bebidas", "Viagens e lugares", "Atividades", "Objetos", "Símbolos", "Bandeiras")
     val groupIcons = listOf("😀", "👋", "", "🐻", "🍔", "🚗", "⚽", "💡", "❤️", "🏳️")
 
-    fun load(ctx: Context) {
+    private val curatedMap = mapOf(
+        // PT-BR everyday triggers
+        "coracao" to "❤️", "amor" to "❤️", "amo" to "❤️", "paixao" to "❤️", "saudade" to "🥺", "saudades" to "🥺",
+        "kkk" to "😂", "kkkk" to "😂", "haha" to "😂", "hahaha" to "😂", "risada" to "😂", "rindo" to "😂", "engracado" to "😂",
+        "feliz" to "😊", "alegria" to "😊", "sorriso" to "😊", "sorrindo" to "😊", "otimo" to "😄", "maravilha" to "🤩",
+        "triste" to "😢", "chorando" to "😭", "choro" to "😭", "raiva" to "😠", "bravo" to "😠", "medo" to "😱", "susto" to "😱",
+        "beijo" to "😘", "beijos" to "😘", "abraco" to "🤗", "abracos" to "🤗", "carinho" to "🥰", "fofo" to "🥰", "lindo" to "😍", "linda" to "😍",
+        "obrigado" to "🙏", "obrigada" to "🙏", "valeu" to "🙏", "amem" to "🙏", "deus" to "🙏",
+        "parabens" to "🎉", "festa" to "🥳", "aniversario" to "🎂", "bolo" to "🎂", "presente" to "🎁", "natal" to "🎄",
+        "ok" to "👍", "beleza" to "👍", "combinado" to "👍", "certo" to "👍", "show" to "👏", "palmas" to "👏", "top" to "🔝",
+        "fogo" to "🔥", "quente" to "🔥", "estrela" to "⭐", "brilho" to "✨", "sol" to "☀️", "lua" to "🌙", "chuva" to "🌧️", "frio" to "🥶",
+        "cafe" to "☕", "pizza" to "🍕", "hamburguer" to "🍔", "cerveja" to "🍺", "vinho" to "🍷", "almoco" to "🍽️", "jantar" to "🍽️", "comida" to "🍽️", "agua" to "💧",
+        "casa" to "🏠", "carro" to "🚗", "aviao" to "✈️", "viagem" to "✈️", "praia" to "🏖️", "trabalho" to "💼", "dinheiro" to "💰", "pix" to "💸",
+        "musica" to "🎵", "filme" to "🎬", "jogo" to "🎮", "futebol" to "⚽", "bola" to "⚽", "livro" to "📚", "celular" to "📱", "computador" to "💻",
+        "cachorro" to "🐶", "gato" to "🐱", "flor" to "🌸", "flores" to "💐", "brasil" to "🇧🇷", "tempo" to "⏰", "hora" to "⏰", "dormir" to "😴", "sono" to "😴",
+        "doente" to "🤒", "saude" to "💪", "forca" to "💪", "treino" to "💪", "ideia" to "💡", "atencao" to "⚠️", "alerta" to "🚨", "olho" to "👀", "olhos" to "👀",
+        // EN everyday triggers
+        "love" to "❤️", "heart" to "❤️", "lol" to "😂", "lmao" to "😂", "laugh" to "😂", "funny" to "😂",
+        "happy" to "😊", "smile" to "😊", "sad" to "😢", "cry" to "😭", "angry" to "😠", "kiss" to "😘", "hug" to "🤗",
+        "thanks" to "🙏", "thank" to "🙏", "please" to "🙏", "congrats" to "🎉", "party" to "🥳", "birthday" to "🎂", "cake" to "🎂", "gift" to "🎁",
+        "fire" to "🔥", "lit" to "🔥", "star" to "⭐", "sun" to "☀️", "moon" to "🌙", "rain" to "🌧️", "cold" to "🥶",
+        "coffee" to "☕", "beer" to "🍺", "wine" to "🍷", "burger" to "🍔", "food" to "🍽️", "water" to "💧",
+        "home" to "🏠", "car" to "🚗", "plane" to "✈️", "travel" to "✈️", "beach" to "🏖️", "work" to "💼", "money" to "💰",
+        "music" to "🎵", "movie" to "🎬", "game" to "🎮", "book" to "📚", "phone" to "📱", "dog" to "🐶", "cat" to "🐱", "flower" to "🌸",
+        "sleep" to "😴", "tired" to "😴", "idea" to "💡", "eyes" to "👀", "clap" to "👏", "cool" to "😎", "yes" to "👍", "nice" to "👍",
+    )
+
+    @Volatile private var keywordIndex: Map<String, String> = emptyMap()
+
+    @Synchronized fun load(ctx: Context) {
         if (entries.isNotEmpty()) return
         val list = ArrayList<EmojiEntry>(2000)
+        val idx = HashMap<String, String>(4000)
         ctx.assets.open("emoji.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
             for (l in lines) {
                 val p = l.split('\t'); if (p.size < 4) continue
-                list += EmojiEntry(p[0].toIntOrNull() ?: 0, p[1], if (p[2].isEmpty()) emptyList() else p[2].split(','), p[3])
+                val norm = Chars.baseString(p[3])
+                val entry = EmojiEntry(p[0].toIntOrNull() ?: 0, p[1], if (p[2].isEmpty()) emptyList() else p[2].split(','), p[3], norm)
+                list += entry
+                // Index single-word primary keywords (first 2 tokens) if not already claimed.
+                val toks = norm.split(' ')
+                for (i in 0 until minOf(2, toks.size)) {
+                    val tok = toks[i]
+                    if (tok.length >= 4 && !idx.containsKey(tok)) idx[tok] = entry.emoji
+                }
             }
         }
         entries = list
+        keywordIndex = idx
+    }
+
+    /** Returns an inline emoji suggestion for [word], or null if none is a strong match. */
+    fun suggestForWord(word: String): String? {
+        if (word.length < 2 || word.length > 20) return null
+        val key = Chars.baseString(word.lowercase())
+        return curatedMap[key] ?: keywordIndex[key]
     }
 
     fun search(q: String, limit: Int = 60): List<EmojiEntry> {
@@ -40,7 +86,7 @@ object EmojiData {
         if (query.isEmpty()) return emptyList()
         val scored = ArrayList<Pair<EmojiEntry, Int>>()
         for (e in entries) {
-            val kw = Chars.baseString(e.keywords)
+            val kw = e.normKeywords
             val idx = kw.indexOf(query)
             if (idx < 0) continue
             val wordStart = idx == 0 || kw[idx - 1] == ' '
@@ -108,6 +154,7 @@ class EmojiPanel(
         }
         addView(search, LayoutParams(LayoutParams.MATCH_PARENT, ctx.dpi(38)).apply { setMargins(ctx.dpi(8), ctx.dpi(4), ctx.dpi(8), ctx.dpi(2)) })
 
+        if (EmojiData.entries.isEmpty()) EmojiData.load(ctx)
         buildRows()
         val glm = GridLayoutManager(ctx, cols)
         glm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {

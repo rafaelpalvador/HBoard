@@ -70,7 +70,10 @@ class TouchModel(val layout: KbLayout, val keyW: Float, val rowH: Float) {
         var x = x0; var y = y0
         if (bias != null) {
             val b = bias(raw.label[0])
-            if (b != null) { x -= b[0] * keyW * 0.8f; y -= b[1] * rowH * 0.8f }
+            if (b != null) {
+                x -= b[0].coerceIn(-0.35f, 0.35f) * keyW * 0.8f
+                y -= b[1].coerceIn(-0.35f, 0.35f) * rowH * 0.8f
+            }
         }
         val corrected = nearestKey(x, y) ?: raw
         if (weights.isNullOrEmpty() || !corrected.isLetter) return Hit(corrected, x, y)
@@ -79,8 +82,9 @@ class TouchModel(val layout: KbLayout, val keyW: Float, val rowH: Float) {
         for (k in letterKeys.values) {
             val dx = (x - k.cx) / keyW; val dy = (y - k.cy) / rowH
             if (abs(dx) > 1.1f || abs(dy) > 0.9f) continue
-            val g = -(dx * dx + dy * dy) / (2 * SIGMA * SIGMA)
-            val wk = weights[k.label[0]] ?: (wmax - 5f)
+            val g = -(dx * dx / (2 * SIGMA_X * SIGMA_X) + dy * dy / (2 * SIGMA_Y * SIGMA_Y))
+            val kc = k.label[0]
+            val wk = weights[kc] ?: weights[Chars.base(kc)] ?: (wmax - 5f)
             val lang = (LAMBDA * (wk - wmax) * ln(10f)).coerceIn(-MAX_LANG, 0f)
             val s = g + lang
             if (s > bestScore) { bestScore = s; best = k }
@@ -88,21 +92,33 @@ class TouchModel(val layout: KbLayout, val keyW: Float, val rowH: Float) {
         return Hit(best, x, y)
     }
 
+    /** Key center in view coordinates for [c], used by supervised post-correction touch learning. */
+    fun centerOf(c: Char): Pt? {
+        val k = letterKeys[c] ?: letterKeys[Chars.base(c)] ?: return null
+        return Pt(k.cx, k.cy)
+    }
+
     /** Cost (0..1) of interpreting touch [p] (that produced [typed]) as letter [c]. */
     fun spatialCost(p: Pt?, typed: Char, c: Char): Float {
         val bc = Chars.base(c)
-        if (bc == Chars.base(typed)) return 0.06f
-        val target = letterKeys[bc] ?: return 1f
+        val tb = Chars.base(typed)
+        val dedicatedTarget = letterKeys[c]
+        if (bc == tb) {
+            // If user explicitly tapped a dedicated key (e.g. 'ç') on the right edge, don't treat it as 'c' for free.
+            if (typed != c && letterKeys.containsKey(typed) && typed != tb) {
+                // fall through to geometric distance
+            } else return 0.06f
+        }
+        val target = dedicatedTarget ?: letterKeys[bc] ?: return 1f
         val ox: Float; val oy: Float
         if (p != null) { ox = p.x; oy = p.y } else {
-            val k = letterKeys[Chars.base(typed)] ?: return 1f
+            val k = letterKeys[typed] ?: letterKeys[tb] ?: return 1f
             ox = k.cx; oy = k.cy
         }
         val dx = (ox - target.cx) / keyW
         val dy = (oy - target.cy) / rowH
         val d2 = dx * dx + dy * dy
         val geo = (0.22f + 0.62f * d2).coerceIn(0.3f, 1.6f)
-        val tb = Chars.base(typed)
         return if (PHONETIC.contains(pairKey(tb, bc))) minOf(geo, 0.75f) else geo
     }
 
@@ -112,10 +128,11 @@ class TouchModel(val layout: KbLayout, val keyW: Float, val rowH: Float) {
         SwipeDecoder.Geometry(letterKeys.mapValues { Pt(it.value.cx, it.value.cy) }, keyW, rowH)
 
     companion object {
-        const val SIGMA = 0.36f
+        const val SIGMA_X = 0.37f
+        const val SIGMA_Y = 0.34f
         const val LAMBDA = 0.25f
         const val MAX_LANG = 1.3f
         /** Letters people confuse by sound, not by position (Portuguese and English spelling). */
-        val PHONETIC = setOf("cs", "sz", "sx", "gj", "iy", "ck", "ei", "ou", "mn")
+        val PHONETIC = setOf("cs", "cz", "sz", "sx", "xz", "gj", "iy", "ck", "ei", "ou", "mn", "ul")
     }
 }

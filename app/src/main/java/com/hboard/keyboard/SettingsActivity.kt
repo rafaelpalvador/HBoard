@@ -304,7 +304,7 @@ class ShortcutsActivity : AppCompatActivity() {
             row.addView(TextView(this).apply { text = "$k  →  ${v.replace('\n', ' ')}"; textSize = 15f; maxLines = 2 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(ImageButton(this).apply {
                 setImageResource(R.drawable.ic_trash); background = null; setColorFilter(TextView(context).currentTextColor)
-                setOnClickListener { user.shortcuts.remove(k); user.saveShortcuts(); refresh() }
+                setOnClickListener { user.shortcuts.remove(k); user.saveShortcuts(); notifyIme(); refresh() }
             })
             list.addView(row)
         }
@@ -351,7 +351,7 @@ class UserWordsActivity : AppCompatActivity() {
                 row.addView(TextView(this).apply { text = "$w  ·  usada ${c}x"; textSize = 15f }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 row.addView(ImageButton(this).apply {
                     setImageResource(R.drawable.ic_trash); background = null; setColorFilter(TextView(context).currentTextColor)
-                    setOnClickListener { user.removeWord(w); user.saveNow(); notifyIme(); list.removeView(row) }
+                    setOnClickListener { user.removeWord(w); user.saveNow(); notifyIme(); refresh() }
                 })
                 list.addView(row)
             }

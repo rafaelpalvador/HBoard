@@ -91,16 +91,25 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     // Composing word
     private val composing = StringBuilder()
     private val touches = ArrayList<Pt?>()
+    private val rawTouches = ArrayList<Pt?>()
     private var composingFromSwipe = false
     private var swipeAlternatives: List<String> = emptyList()
     private var currentSuggestions: List<Suggestion> = emptyList()
     private var slots: List<String> = emptyList()
-    private var slotKinds: List<Int> = emptyList()   // 0 normal, 1 literal typed, 2 clip chip, 3 shortcut
+    private var slotKinds: List<Int> = emptyList()   // 0 normal, 1 literal typed, 2 clip chip, 3 shortcut, 4 inline emoji
     private var weightsPrefix: String? = null
     private var weightsCache: Map<Char, Float>? = null
 
+    // Background suggestion worker + cache (keeps 120 FPS on UI thread)
+    private val suggestExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val suggestGen = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var cachedCandKey: String? = null
+    @Volatile private var cachedCands: List<Suggestion> = emptyList()
+
     private class AutoCorrection(val typed: String, val corrected: String, val sep: String)
+    private class CommittedWord(val prev2: String?, val word: String, val sep: String)
     private var lastAutoCorrection: AutoCorrection? = null
+    private var lastCommitted: CommittedWord? = null
     private var rejectedWord: String? = null
     private var lastSpaceTime = 0L
     private var autoSpaceInserted = false
@@ -121,9 +130,10 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     private var listening = false
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "languages") { suggester.loadAsync(prefs.languages) {}; return@OnSharedPreferenceChangeListener }
+        if (key == "user_data_reset") { user.reload(); return@OnSharedPreferenceChangeListener }
+        if (key == "float_x" || key == "float_y" || key == "primary_language") return@OnSharedPreferenceChangeListener
         viewsDirty = true
-        if (key == "languages") suggester.loadAsync(prefs.languages) {}
-        if (key == "user_data_reset") user.reload()
     }
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).let { clips.onSystemClip(it, isPassword) }
@@ -146,6 +156,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     override fun onDestroy() {
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefListener)
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(clipListener)
+        suggestExecutor.shutdownNow()
         user.saveNow()
         recognizer?.destroy()
         super.onDestroy()
@@ -454,7 +465,11 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             Panel.GEMINI -> c.addView(GeminiPanel(this, t, h, prefs, source = { geminiSource() },
                 onReplace = { s, sel -> replaceText(s, sel); showPanel(Panel.KEYBOARD) },
                 onInsert = { s -> finishComposingPlain(); currentInputConnection?.commitText(s, 1); showPanel(Panel.KEYBOARD) },
-                onCopy = { s -> clips.addText(s); (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("HBoard", s)); clips.ignoreNext = s },
+                onCopy = { s ->
+                    clips.addText(s)
+                    clips.ignoreNext = s
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("HBoard", s))
+                },
                 onClose = { showPanel(Panel.KEYBOARD) }, onCustomPrompt = { startGeminiPrompt() }, onOpenSettings = { openSettings() }).also { geminiPanel = it })
             Panel.TEXTEDIT -> { editSelecting = false; c.addView(TextEditPanel(this, t, h, this) { showPanel(Panel.KEYBOARD) }) }
             Panel.MODES -> c.addView(ModesPanel(this, t, h, prefs, onChanged = { rebuild(); showPanel(Panel.MODES) }, onClose = { showPanel(Panel.KEYBOARD) },
@@ -518,7 +533,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         super.onStartInputView(info, restarting)
         if (viewsDirty || root == null) { setInputView(buildViews()); viewsDirty = false }
         theme?.let { if (it.isDark != KbTheme.from(this, prefs).isDark && prefs.theme == "system") { setInputView(buildViews()) } }
-        if (!restarting) { composing.setLength(0); touches.clear(); composingFromSwipe = false; lastAutoCorrection = null; rejectedWord = null }
+        if (!restarting) { composing.setLength(0); touches.clear(); rawTouches.clear(); composingFromSwipe = false; lastAutoCorrection = null; lastCommitted = null; rejectedWord = null; cachedCandKey = null }
         selStart = info.initialSelStart; selEnd = info.initialSelEnd
         configureForEditor(info)
         suggester.primaryLang = prefs.primaryLanguage
@@ -535,12 +550,12 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         finishComposingPlain()
         kv.cancelAll()
         internal = null
-        user.saveNow()
+        user.saveAsync()
     }
 
     override fun onFinishInput() {
         super.onFinishInput()
-        composing.setLength(0); touches.clear()
+        composing.setLength(0); touches.clear(); rawTouches.clear(); lastCommitted = null; cachedCandKey = null
     }
 
     private fun configureForEditor(info: EditorInfo) {
@@ -609,12 +624,12 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val ownEdit = SystemClock.uptimeMillis() - lastOwnEdit < 250
         if (composing.isNotEmpty() && (candidatesStart == -1 || newSelStart != candidatesEnd || newSelEnd != candidatesEnd) && !ownEdit) {
             // The user moved the cursor away from the word being composed.
-            composing.setLength(0); touches.clear(); composingFromSwipe = false
+            composing.setLength(0); touches.clear(); rawTouches.clear(); composingFromSwipe = false; cachedCandKey = null
             currentInputConnection?.finishComposingText()
-            lastAutoCorrection = null
+            lastAutoCorrection = null; lastCommitted = null
         }
         if (!ownEdit) {
-            lastAutoCorrection = null; autoSpaceInserted = false
+            lastAutoCorrection = null; lastCommitted = null; autoSpaceInserted = false
             if (composing.isEmpty() && newSelStart == newSelEnd && panel == Panel.KEYBOARD && internal == null) tryRecompose()
             updateShiftFromEditor()
             updateSuggestions()
@@ -636,7 +651,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         if (word.isEmpty() || word.length > 30) return
         markOwnEdit()
         if (ic.setComposingRegion(selStart - word.length, selStart)) {
-            composing.append(word); repeat(word.length) { touches.add(null) }
+            composing.append(word); repeat(word.length) { touches.add(null); rawTouches.add(null) }
         }
     }
 
@@ -656,7 +671,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         ic.deleteSurroundingText(word.length, 0)
         ic.setComposingText(word, 1)
         ic.endBatchEdit()
-        composing.append(word); repeat(word.length) { touches.add(null) }
+        composing.append(word); repeat(word.length) { touches.add(null); rawTouches.add(null) }
     }
 
     private fun updateShiftFromEditor() {
@@ -687,22 +702,32 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     override fun currentCharWeights(): Map<Char, Float>? {
         if (!suggester.ready || layoutMode != "alpha" || noSuggestions || internal != null || composingFromSwipe) return null
         val prefix = composing.toString().lowercase()
-        if (prefix == weightsPrefix) return weightsCache
-        weightsPrefix = prefix
-        weightsCache = suggester.nextCharWeights(prefix)
+        val (p1, p2) = if (prefix.length <= 2) previousWords() else (null to null)
+        val cacheKey = "$prefix|${p1.orEmpty()}|${p2.orEmpty()}"
+        if (cacheKey == weightsPrefix) return weightsCache
+        weightsPrefix = cacheKey
+        weightsCache = suggester.nextCharWeights(prefix, p1, p2)
         return weightsCache
     }
 
     override fun onTouchSample(c: Char, dx: Float, dy: Float) { if (prefs.touchLearning && !noLearning) user.recordTouch(c, dx, dy) }
     override fun touchBias(c: Char): FloatArray? = user.touchBias[c]
 
-    override fun onKeyText(text: String, key: Key?, touch: Pt?) {
+    override fun onShiftReleased(usedAsChord: Boolean) {
+        if (usedAsChord && shiftState == 1) {
+            shiftState = 0
+            kv.shiftState = 0
+        }
+    }
+
+    override fun onKeyText(text: String, key: Key?, touch: Pt?, rawTouch: Pt?) {
         internal?.let { inp ->
             inp.text.append(if (shiftState > 0) text.uppercase() else text)
-            if (shiftState == 1) { shiftState = 0; kv.shiftState = 0 }
+            if (shiftState == 1 && !kv.shiftHeld) { shiftState = 0; kv.shiftState = 0 }
             refreshInternal(); return
         }
         val ic = currentInputConnection ?: return
+        clipChip = null
         val ch = text.singleOrNull()
         val isLetter = text.isNotEmpty() && text.all { Character.isLetter(it) }
         val wordJoiner = ch == '\'' || ch == '’' || (ch == '-' && composing.isNotEmpty())
@@ -714,17 +739,24 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
                 markOwnEdit(); ic.commitText(out, 1)
             } else {
                 composing.append(out)
-                for (i in out.indices) touches.add(if (key != null && out.length == 1) touch else null)
+                for (i in out.indices) {
+                    touches.add(if (key != null && out.length == 1) touch else null)
+                    rawTouches.add(if (key != null && out.length == 1) rawTouch else null)
+                }
                 markOwnEdit(); ic.setComposingText(composing, 1)
             }
-            if (shiftState == 1) { shiftState = 0; kv.shiftState = 0 }
+            if (shiftState == 1 && !kv.shiftHeld) { shiftState = 0; kv.shiftState = 0 }
             updateSuggestions()
             return
         }
         // Digits, punctuation, symbols, emoji
         val isDigit = text.all { it.isDigit() }
         val punct = ch != null && ch in ".,!?;:)]}…"
-        if (composing.isNotEmpty()) commitComposing(autocorrect = punct, sep = "")
+        var punctAuto: AutoCorrection? = null
+        if (composing.isNotEmpty()) {
+            commitComposing(autocorrect = punct, sep = "")
+            if (punct) punctAuto = lastAutoCorrection
+        }
         if (punct && autoSpaceInserted && prefs.autoSpacePunct) {
             val before = ic.getTextBeforeCursor(1, 0)
             if (before == " ") { markOwnEdit(); ic.deleteSurroundingText(1, 0) }
@@ -732,8 +764,9 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         autoSpaceInserted = false
         markOwnEdit(); ic.commitText(text, 1)
         if (!isDigit && layoutMode.startsWith("symbols")) symbolTyped = true
-        lastAutoCorrection = null
-        if (shiftState == 1) shiftState = 0
+        lastAutoCorrection = punctAuto?.let { AutoCorrection(it.typed, it.corrected, text) }
+        if (ch != null && ch in ".!?\n") lastCommitted = null
+        if (shiftState == 1 && !kv.shiftHeld) shiftState = 0
         updateShiftFromEditor()
         updateSuggestions()
     }
@@ -796,6 +829,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         markOwnEdit()
         ic.setSelection(target, target)
         selStart = target; selEnd = target
+        lastCommitted = null
         updateSuggestions()
     }
 
@@ -813,7 +847,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         if (commit) {
             deleteAnchor = -1
             if (words > 0 && selStart != selEnd) ic.commitText("", 1) else ic.setSelection(anchor, anchor)
-            lastAutoCorrection = null
+            lastAutoCorrection = null; lastCommitted = null
             updateShiftFromEditor(); updateSuggestions(); return
         }
         if (words == 0) { ic.setSelection(anchor, anchor); return }
@@ -833,19 +867,20 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
 
     override fun onGesture(points: List<Pt>) {
         val ic = currentInputConnection ?: return
+        clipChip = null
         val prev = previousWords()
-        val res = swipe.decode(points, kv.letterGeometry(), prev.first)
+        val res = swipe.decode(points, kv.letterGeometry(), prev.first, prev.second)
         if (res.isEmpty()) return
         val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
         markOwnEdit()
         if (before.isNotEmpty() && !before[0].isWhitespace() && before[0] !in "([{\"'¿¡/@#") ic.commitText(" ", 1)
         val words = res.map { applyCase(it.word, if (shiftState == 2) "AA" else if (shiftState == 1) "Aa" else "a") }
-        composing.setLength(0); touches.clear()
-        composing.append(words[0]); repeat(words[0].length) { touches.add(null) }
+        composing.setLength(0); touches.clear(); rawTouches.clear()
+        composing.append(words[0]); repeat(words[0].length) { touches.add(null); rawTouches.add(null) }
         composingFromSwipe = true
         swipeAlternatives = words
         ic.setComposingText(composing, 1)
-        if (shiftState == 1) { shiftState = 0; kv.shiftState = 0 }
+        if (shiftState == 1 && !kv.shiftHeld) { shiftState = 0; kv.shiftState = 0 }
         updateSuggestions()
     }
 
@@ -872,15 +907,60 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         }
     }
 
-    private fun spatial(): SpatialCost {
-        val lower = composing.toString().lowercase()
-        val pts = ArrayList(touches)
-        return SpatialCost { i, c -> kv.spatialCost(pts.getOrNull(i), lower.getOrElse(i) { ' ' }, c) }
+    private fun buildSpatial(lower: String, pts: List<Pt?>): SpatialCost =
+        SpatialCost { i, c -> kv.spatialCost(pts.getOrNull(i), lower.getOrElse(i) { ' ' }, c) }
+
+    private fun candKey(typed: String, p1: String?, p2: String?) = "$typed|${p1.orEmpty()}|${p2.orEmpty()}|${prefs.autoCorrect}|${prefs.splitWords}"
+
+    private fun computeCandidatesSync(typed: String, pts: List<Pt?>, p1: String?, p2: String?): List<Suggestion> {
+        if (typed.isEmpty() || !suggester.ready) return emptyList()
+        val lower = typed.lowercase()
+        val key = candKey(lower, p1, p2)
+        if (key == cachedCandKey) return cachedCands
+        val cands = suggester.suggest(lower, buildSpatial(lower, pts), p1, prefs.autoCorrect == "aggressive", p2, prefs.splitWords)
+        cachedCandKey = key; cachedCands = cands
+        return cands
     }
 
-    private fun computeCandidates(): List<Suggestion> {
-        if (composing.isEmpty() || !suggester.ready) return emptyList()
-        return suggester.suggest(composing.toString().lowercase(), spatial(), previousWords().first, prefs.autoCorrect == "aggressive")
+    /** Supervised post-correction touch learning: align raw touches against the final confirmed word. */
+    private fun recordSupervisedTouches(finalWord: String, raws: List<Pt?>) {
+        if (!prefs.touchLearning || noLearning || layoutMode != "alpha") return
+        if (finalWord.length != raws.size || finalWord.any { it.isWhitespace() }) return
+        val (kw, rh) = kv.keyUnitSize()
+        if (kw <= 1f || rh <= 1f) return
+        val lw = finalWord.lowercase()
+        for (i in lw.indices) {
+            val p = raws[i] ?: continue
+            val ch = lw[i]
+            if (!ch.isLetter()) continue
+            val center = kv.touchCenter(ch) ?: continue
+            val dx = (p.x - center.x) / kw
+            val dy = (p.y - center.y) / rh
+            if (dx * dx + dy * dy < 0.45f) {
+                val keyChar = if (ch == 'ç' && prefs.cedillaKey) 'ç' else Chars.base(ch)
+                user.recordTouch(keyChar, dx, dy)
+            }
+        }
+    }
+
+    /** Sentence-level retroactive disambiguation of the previous word once [currWord] clarifies context. */
+    private fun maybeRetroCorrect(ic: InputConnection, currWord: String, currSep: String): AutoCorrection? {
+        if (!prefs.retroCorrect || noSuggestions || prefs.autoCorrect == "off") return null
+        val prev = lastCommitted ?: return null
+        if (prev.sep != " " || currWord.any { it.isWhitespace() }) return null
+        val alt = suggester.retroCorrection(prev.prev2, prev.word, currWord) ?: return null
+        val casedAlt = applyCase(alt, prev.word)
+        if (casedAlt == prev.word) return null
+        val oldSeq = prev.word + prev.sep + currWord + currSep
+        val newSeq = casedAlt + prev.sep + currWord + currSep
+        val before = ic.getTextBeforeCursor(oldSeq.length, 0)?.toString()
+        if (before != oldSeq) return null
+        markOwnEdit()
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(oldSeq.length, 0)
+        ic.commitText(newSeq, 1)
+        ic.endBatchEdit()
+        return AutoCorrection(prev.word + prev.sep + currWord, casedAlt + prev.sep + currWord, currSep)
     }
 
     /** Commit the composing word, optionally autocorrecting it, followed by [sep]. */
@@ -889,29 +969,48 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val typed = composing.toString()
         if (typed.isEmpty()) { if (sep.isNotEmpty()) { markOwnEdit(); ic.commitText(sep, 1) }; return }
         val context = previousWords()
+        val ptsSnap = ArrayList(touches)
+        val rawSnap = ArrayList(rawTouches)
         var final = typed
         if (autocorrect && !composingFromSwipe && !noSuggestions && prefs.autoCorrect != "off" && typed.lowercase() != rejectedWord) {
-            val cands = computeCandidates()
-            val choice = suggester.autocorrectChoice(typed, cands, prefs.autoCorrect)
+            val cands = computeCandidatesSync(typed, ptsSnap, context.first, context.second)
+            val choice = suggester.autocorrectChoice(typed, cands, prefs.autoCorrect, context.first, context.second)
             if (choice != null) final = applyCase(choice.word, typed)
         }
         markOwnEdit()
         ic.commitText(final + sep, 1)
-        if (final != typed) lastAutoCorrection = AutoCorrection(typed, final, sep) else lastAutoCorrection = null
+        var autoRec: AutoCorrection? = if (final != typed) AutoCorrection(typed, final, sep) else null
+        if (autoRec == null && !composingFromSwipe && sep.isNotEmpty()) {
+            autoRec = maybeRetroCorrect(ic, final, sep)
+        }
+        lastAutoCorrection = autoRec
         // Typing a word again right after undoing its correction means "I meant this word".
         if (final == typed && rejectedWord == typed.lowercase() && !noLearning && prefs.learnWords) user.addWord(typed, 2)
-        learn(final, typed == final, context)
-        composing.setLength(0); touches.clear(); composingFromSwipe = false; rejectedWord = null
-        weightsPrefix = null
+        recordSupervisedTouches(final, rawSnap)
+        if (final.contains(' ')) {
+            val parts = final.split(' ').filter { it.isNotEmpty() }
+            var p2 = context.second; var p1 = context.first
+            for (part in parts) {
+                learn(part, false, p1 to p2)
+                p2 = p1; p1 = part.lowercase()
+            }
+            lastCommitted = parts.lastOrNull()?.let { CommittedWord(p2, it, sep) }
+        } else {
+            learn(final, typed == final, context)
+            lastCommitted = CommittedWord(context.first, final, sep)
+        }
+        composing.setLength(0); touches.clear(); rawTouches.clear(); composingFromSwipe = false; rejectedWord = null
+        weightsPrefix = null; cachedCandKey = null
     }
 
     private fun learn(word: String, literal: Boolean, context: Pair<String?, String?>) {
-        val lw = word.lowercase()
+        val lw = word.lowercase().trim()
+        if (lw.isEmpty() || lw.any { it.isWhitespace() }) return
         suggester.noteWord(lw)
         if (noLearning || !prefs.learnWords) return
         val (p1, p2) = context
         if (lw.length >= 2 && lw.any { it.isLetter() }) {
-            if (literal && !suggester.isKnown(lw)) user.addWord(lw, 1) else if (suggester.dictFreq(lw) > 0) user.addWord(lw, 1)
+            if (literal || suggester.isKnown(lw)) user.addWord(lw, 1)
             user.learnSequence(p2, p1, lw)
         }
     }
@@ -921,7 +1020,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val ic = currentInputConnection
         markOwnEdit()
         ic?.finishComposingText()
-        composing.setLength(0); touches.clear(); composingFromSwipe = false
+        composing.setLength(0); touches.clear(); rawTouches.clear(); composingFromSwipe = false; cachedCandKey = null
     }
 
     private fun handleSpace() {
@@ -936,7 +1035,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             if (prefs.doubleSpacePeriod && now - lastSpaceTime < 700 && before.length == 2 && before[1] == ' ' &&
                 (before[0].isLetterOrDigit() || before[0] in ")\"'’”")) {
                 markOwnEdit(); ic.deleteSurroundingText(1, 0); ic.commitText(". ", 1)
-                lastSpaceTime = 0; lastAutoCorrection = null
+                lastSpaceTime = 0; lastAutoCorrection = null; lastCommitted = null
             } else {
                 markOwnEdit(); ic.commitText(" ", 1); lastSpaceTime = now
                 lastAutoCorrection = null
@@ -961,13 +1060,13 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         }
-        lastAutoCorrection = null; autoSpaceInserted = false
+        lastAutoCorrection = null; lastCommitted = null; autoSpaceInserted = false
         updateShiftFromEditor(); updateSuggestions()
     }
 
     private fun handleDelete(word: Boolean) {
         val ic = currentInputConnection ?: return
-        // Undo the last autocorrection (Gboard behavior).
+        // Undo the last autocorrection or retroactive sentence correction (Gboard behavior).
         val ac = lastAutoCorrection
         if (ac != null && prefs.undoAutocorrect && composing.isEmpty() && !word) {
             val expect = ac.corrected + ac.sep
@@ -976,9 +1075,15 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             if (before == expect) {
                 markOwnEdit()
                 ic.deleteSurroundingText(expect.length, 0)
-                composing.append(ac.typed); repeat(ac.typed.length) { touches.add(null) }
-                ic.setComposingText(composing, 1)
-                rejectedWord = ac.typed.lowercase()
+                if (ac.typed.contains(' ')) {
+                    // Retroactive correction undo: restore the original two-word sequence + sep.
+                    ic.commitText(ac.typed + ac.sep, 1)
+                    lastCommitted = null
+                } else {
+                    composing.append(ac.typed); repeat(ac.typed.length) { touches.add(null); rawTouches.add(null) }
+                    ic.setComposingText(composing, 1)
+                    rejectedWord = ac.typed.lowercase()
+                }
                 updateSuggestions(); return
             }
         }
@@ -986,7 +1091,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         autoSpaceInserted = false
         if (composing.isNotEmpty()) {
             markOwnEdit()
-            if (word || composingFromSwipe) { composing.setLength(0); touches.clear() }
+            if (word || composingFromSwipe) { composing.setLength(0); touches.clear(); rawTouches.clear() }
             else {
                 // Remove one grapheme from the end of the composing word.
                 val s = composing.toString()
@@ -994,16 +1099,19 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
                 val cut = bi.preceding(s.length).coerceAtLeast(0)
                 composing.setLength(cut)
                 while (touches.size > composing.length) touches.removeAt(touches.size - 1)
+                while (rawTouches.size > composing.length) rawTouches.removeAt(rawTouches.size - 1)
             }
+            cachedCandKey = null
             if (composing.isEmpty()) { ic.commitText("", 1); composingFromSwipe = false } else ic.setComposingText(composing, 1)
             updateShiftFromEditor(); updateSuggestions(); return
         }
-        if (selStart != selEnd) { markOwnEdit(); ic.commitText("", 1); updateShiftFromEditor(); updateSuggestions(); return }
+        if (selStart != selEnd) { markOwnEdit(); ic.commitText("", 1); lastCommitted = null; updateShiftFromEditor(); updateSuggestions(); return }
         val before = ic.getTextBeforeCursor(64, 0)?.toString()
         markOwnEdit()
         if (before.isNullOrEmpty()) {
-            if (before == null) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-            else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            lastCommitted = null
+            updateShiftFromEditor(); updateSuggestions()
             return
         }
         if (word) {
@@ -1016,6 +1124,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             val cut = bi.preceding(before.length).coerceAtLeast(0)
             ic.deleteSurroundingText(before.length - cut, 0)
         }
+        lastCommitted = null
         updateShiftFromEditor()
         if (!word) recomposeBeforeCursor()
         updateSuggestions()
@@ -1025,59 +1134,63 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val ic = currentInputConnection ?: return
         if (composing.isNotEmpty()) commitComposing(false, "")
         markOwnEdit(); ic.commitText(e, 1)
-        lastAutoCorrection = null
+        lastAutoCorrection = null; lastCommitted = null
     }
 
     // =====================================================================
-    // Suggestions
+    // Suggestions (asynchronous worker + inline emoji + expandable overflow)
     // =====================================================================
     private fun updateSuggestions() {
         if (!::strip.isInitialized) return
         if (internal != null) return
         if (!prefs.showSuggestions || noSuggestions || layoutMode == "numpad" || layoutMode == "phone") {
+            suggestGen.incrementAndGet()
             strip.clear(); refreshTopBar(); return
         }
         if (composing.isNotEmpty()) {
             if (composingFromSwipe) {
                 val alts = swipeAlternatives
                 val s = listOf(alts.getOrElse(1) { "" }, alts.getOrElse(0) { "" }, alts.getOrElse(2) { "" })
-                setSlots(s, listOf(0, 0, 0), 1)
+                val extras = if (alts.size > 3) alts.drop(3).take(5) else emptyList()
+                setSlots(s, listOf(0, 0, 0), 1, extras)
                 return
             }
             if (!suggester.ready) { setSlots(listOf("", composing.toString(), ""), listOf(0, 1, 0), -1); return }
             val typed = composing.toString()
-            val cands = computeCandidates()
-            currentSuggestions = cands
-            val auto = if (prefs.autoCorrect != "off" && typed.lowercase() != rejectedWord) suggester.autocorrectChoice(typed, cands, prefs.autoCorrect) else null
-            val shortcut = user.shortcuts[typed.lowercase()]
-            val words = cands.map { applyCase(it.word, typed) }.distinct().filter { it != typed }
-            val known = suggester.isKnown(typed)
-            val s: List<String>; val k: List<Int>; val bold: Int
-            when {
-                shortcut != null -> { s = listOf(typed, shortcut, words.getOrElse(0) { "" }); k = listOf(1, 3, 0); bold = 1 }
-                auto != null -> {
-                    val a = applyCase(auto.word, typed)
-                    val others = words.filter { it != a }
-                    s = listOf(if (known) typed else "\"$typed\"", a, others.getOrElse(0) { "" }); k = listOf(1, 0, 0); bold = 1
-                }
-                known -> { s = listOf(words.getOrElse(0) { "" }, typed, words.getOrElse(1) { "" }); k = listOf(0, 1, 0); bold = -1 }
-                else -> { s = listOf("\"$typed\"", words.getOrElse(0) { "" }, words.getOrElse(1) { "" }); k = listOf(1, 0, 0); bold = -1 }
+            val (p1, p2) = previousWords()
+            val ptsSnap = ArrayList(touches)
+            val lower = typed.lowercase()
+            val key = candKey(lower, p1, p2)
+            val gen = suggestGen.incrementAndGet()
+            if (key == cachedCandKey) {
+                applyComposingSuggestions(gen, typed, p1, p2, cachedCands)
+                return
             }
-            setSlots(s, k, bold)
+            val aggressive = prefs.autoCorrect == "aggressive"
+            val allowSplit = prefs.splitWords
+            val sp = buildSpatial(lower, ptsSnap)
+            suggestExecutor.execute {
+                if (gen != suggestGen.get()) return@execute
+                val cands = suggester.suggest(lower, sp, p1, aggressive, p2, allowSplit)
+                cachedCandKey = key; cachedCands = cands
+                root?.post { applyComposingSuggestions(gen, typed, p1, p2, cands) }
+            }
             return
         }
-        // Not composing: clipboard chip or next-word predictions.
+        suggestGen.incrementAndGet()
+        // Not composing: clipboard chip or next-word + Smart Compose phrase predictions.
         if (clipChip != null) { setSlots(listOf("📋  " + clipChip!!.text!!.replace('\n', ' ').take(60)), listOf(2), -1); return }
         if (prefs.nextWord && suggester.ready) {
             val (p1, p2) = previousWords()
             val ic = currentInputConnection
             val before = ic?.getTextBeforeCursor(1, 0)?.toString() ?: ""
             if (p1 != null && before == " ") {
-                val preds = suggester.predictNext(p1, p2)
+                val preds = suggester.predictNext(p1, p2, 7)
                 if (preds.isNotEmpty()) {
                     val capsNext = shiftState == 1
                     val pw = preds.map { if (capsNext) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
-                    setSlots(listOf(pw.getOrElse(1) { "" }, pw[0], pw.getOrElse(2) { "" }), listOf(0, 0, 0), -1)
+                    val extras = if (pw.size > 3) pw.drop(3).take(4) else emptyList()
+                    setSlots(listOf(pw.getOrElse(1) { "" }, pw[0], pw.getOrElse(2) { "" }), listOf(0, 0, 0), -1, extras)
                     return
                 }
             }
@@ -1085,9 +1198,50 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         strip.clear(); slots = emptyList(); refreshTopBar()
     }
 
-    private fun setSlots(s: List<String>, kinds: List<Int>, bold: Int) {
+    private fun applyComposingSuggestions(gen: Int, typed: String, p1: String?, p2: String?, cands: List<Suggestion>) {
+        if (gen != suggestGen.get() || composing.toString() != typed || internal != null) return
+        currentSuggestions = cands
+        val auto = if (prefs.autoCorrect != "off" && typed.lowercase() != rejectedWord) suggester.autocorrectChoice(typed, cands, prefs.autoCorrect, p1, p2) else null
+        val shortcut = user.shortcuts[typed.lowercase()]
+        val words = cands.map { applyCase(it.word, typed) }.distinct().filter { it != typed }
+        val known = suggester.isKnown(typed)
+        val inlineEmoji = if (prefs.emojiSuggest) EmojiData.suggestForWord(auto?.word ?: typed) else null
+        val s: List<String>; val k: List<Int>; val bold: Int; val shown: Set<String>
+        when {
+            shortcut != null -> {
+                val r = words.getOrElse(0) { "" }
+                s = listOf(typed, shortcut, r); k = listOf(1, 3, 0); bold = 1; shown = setOf(typed, shortcut, r)
+            }
+            auto != null -> {
+                val a = applyCase(auto.word, typed)
+                val others = words.filter { it != a }
+                val right = inlineEmoji ?: others.getOrElse(0) { "" }
+                val rightKind = if (inlineEmoji != null) 4 else 0
+                s = listOf(if (known) typed else "\"$typed\"", a, right); k = listOf(1, 0, rightKind); bold = 1
+                shown = setOf(typed, a, right)
+            }
+            known -> {
+                val left = words.getOrElse(0) { "" }
+                val right = inlineEmoji ?: words.getOrElse(1) { "" }
+                val rightKind = if (inlineEmoji != null) 4 else 0
+                s = listOf(left, typed, right); k = listOf(0, 1, rightKind); bold = -1
+                shown = setOf(left, typed, right)
+            }
+            else -> {
+                val mid = words.getOrElse(0) { "" }
+                val right = inlineEmoji ?: words.getOrElse(1) { "" }
+                val rightKind = if (inlineEmoji != null) 4 else 0
+                s = listOf("\"$typed\"", mid, right); k = listOf(1, 0, rightKind); bold = -1
+                shown = setOf(typed, mid, right)
+            }
+        }
+        val extras = words.filter { it !in shown }.take(5)
+        setSlots(s, k, bold, extras)
+    }
+
+    private fun setSlots(s: List<String>, kinds: List<Int>, bold: Int, extras: List<String> = emptyList()) {
         slots = s; slotKinds = kinds
-        strip.set(s, bold)
+        strip.set(s, bold, extras)
         refreshTopBar()
     }
 
@@ -1107,11 +1261,27 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
     override fun onSuggestionPicked(index: Int, word: String) {
         val ic = currentInputConnection ?: return
         haptics.perform(strip, Haptics.Kind.KEY)
-        val kind = slotKinds.getOrElse(index) { 0 }
+        val kind = if (index >= 0) slotKinds.getOrElse(index) { 0 } else 0
         if (kind == 2) {
             val c = clipChip; clipChip = null
             if (c?.text != null) { finishComposingPlain(); markOwnEdit(); ic.commitText(c.text, 1) }
             updateSuggestions(); return
+        }
+        if (kind == 4) {
+            // Inline emoji suggestion: commit the composing word (autocorrected if active) + emoji!
+            val typed = composing.toString()
+            if (typed.isNotEmpty()) {
+                val baseWord = slots.getOrNull(1)?.trim('"')?.takeIf { it.isNotEmpty() && slotKinds.getOrElse(1) { 0 } != 4 } ?: typed
+                markOwnEdit()
+                ic.commitText("$baseWord $word ", 1)
+                val context = previousWords()
+                learn(baseWord, baseWord == typed, context)
+                composing.setLength(0); touches.clear(); rawTouches.clear(); composingFromSwipe = false; cachedCandKey = null
+            } else {
+                markOwnEdit(); ic.commitText("$word ", 1)
+            }
+            autoSpaceInserted = true; lastAutoCorrection = null; lastCommitted = null
+            updateShiftFromEditor(); updateSuggestions(); return
         }
         var w = word
         if (w.length >= 2 && w.startsWith("\"") && w.endsWith("\"")) w = w.substring(1, w.length - 1)
@@ -1119,13 +1289,31 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val context = previousWords()
         if (composing.isNotEmpty()) {
             val typed = composing.toString()
+            val rawSnap = ArrayList(rawTouches)
             ic.commitText("$w ", 1)
             if (kind == 1 && !noLearning && prefs.learnWords) user.addWord(w.lowercase(), 2)
-            learn(w, kind == 1 || w == typed, context)
-            composing.setLength(0); touches.clear(); composingFromSwipe = false
+            recordSupervisedTouches(w, rawSnap)
+            if (w.contains(' ')) {
+                val parts = w.split(' ').filter { it.isNotEmpty() }
+                var p2 = context.second; var p1 = context.first
+                for (part in parts) { learn(part, false, p1 to p2); p2 = p1; p1 = part.lowercase() }
+                lastCommitted = parts.lastOrNull()?.let { CommittedWord(p2, it, " ") }
+            } else {
+                learn(w, kind == 1 || w == typed, context)
+                lastCommitted = CommittedWord(context.first, w, " ")
+            }
+            composing.setLength(0); touches.clear(); rawTouches.clear(); composingFromSwipe = false; cachedCandKey = null
         } else {
             ic.commitText("$w ", 1)
-            learn(w, true, context)
+            if (w.contains(' ')) {
+                val parts = w.split(' ').filter { it.isNotEmpty() }
+                var p2 = context.second; var p1 = context.first
+                for (part in parts) { learn(part, true, p1 to p2); p2 = p1; p1 = part.lowercase() }
+                lastCommitted = parts.lastOrNull()?.let { CommittedWord(p2, it, " ") }
+            } else {
+                learn(w, true, context)
+                lastCommitted = CommittedWord(context.first, w, " ")
+            }
         }
         autoSpaceInserted = true
         lastAutoCorrection = null
@@ -1135,7 +1323,8 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
 
     override fun onSuggestionLongPress(word: String) {
         var w = word.trim('"')
-        if (slotKinds.getOrNull(slots.indexOf(word)) == 2) return
+        val kind = slotKinds.getOrNull(slots.indexOf(word))
+        if (kind == 2 || kind == 3 || kind == 4) return
         w = w.lowercase()
         user.removeWord(w)
         strip.showMessage("\"$w\" não será mais sugerida")
@@ -1166,7 +1355,7 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
             if (InputConnectionCompat.commitContent(ic, info, content, InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) return
         }
         // Fallback: put it on the system clipboard so the app's own paste works.
-        grantUriPermission(info.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        info.packageName?.let { grantUriPermission(it, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         clips.copyToSystem(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager, item, uri)
         android.widget.Toast.makeText(this, "Este app não aceita imagens do teclado. A imagem foi copiada: use “Colar” no app.", android.widget.Toast.LENGTH_LONG).show()
     }
@@ -1337,8 +1526,19 @@ class HBoardIME : InputMethodService(), KeyboardView.Listener, SuggestionStrip.L
         val capsMode = currentInputEditorInfo?.let { ic.getCursorCapsMode(it.inputType) } ?: 0
         if (capsMode != 0 || before.isEmpty()) t = t.replaceFirstChar { it.uppercaseChar() }
         val prefix = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+        val (p1Init, p2Init) = previousWords()
         markOwnEdit(); ic.commitText("$prefix$t ", 1)
-        if (!noLearning) t.split(' ').forEach { if (it.length > 1) user.addWord(it.lowercase().trim(',', '.', '!', '?'), 0) }
+        if (!noLearning && prefs.learnWords) {
+            var p2 = p2Init; var p1 = p1Init
+            for (raw in t.split(Regex("\\s+"))) {
+                val w = raw.lowercase().trim(',', '.', '!', '?', ';', ':', '"', '\'', '(', ')')
+                if (w.length > 1 && w.any { it.isLetter() }) {
+                    user.addWord(w, 1)
+                    user.learnSequence(p2, p1, w)
+                    p2 = p1; p1 = w
+                }
+            }
+        }
     }
 
     private fun stopVoice() {
